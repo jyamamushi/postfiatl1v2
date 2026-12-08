@@ -518,7 +518,12 @@ def call_method(client: PostFiatRpcClient, args: argparse.Namespace) -> Any:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--endpoint", required=True, help="Endpoint as label=host:port")
+    parser.add_argument(
+        "--endpoint",
+        required=True,
+        metavar="[label=]host:port",
+        help="RPC endpoint; the label is optional",
+    )
     parser.add_argument("--method", required=True, choices=list(CLI_METHODS))
     parser.add_argument("--address")
     parser.add_argument("--route-id")

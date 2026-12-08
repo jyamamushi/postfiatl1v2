@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from postfiat_rpc import Endpoint, external_lane_watcher, pft_token, pft_token_ui, private_path_ui
-from postfiat_rpc.__main__ import build_parser, parse_endpoint_ref
+from postfiat_rpc.__main__ import build_parser, main, parse_endpoint_ref
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FAKE_ADDRESS = "pf0000000000000000000000000000000000000000"
@@ -64,6 +64,14 @@ class CliDocExampleTests(unittest.TestCase):
                 return parse_args(argv)
         except SystemExit:
             self.fail(f"{relative}: {stderr.getvalue().strip().splitlines()[-1]}")
+
+    def test_endpoint_help_marks_label_optional(self) -> None:
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout), self.assertRaises(SystemExit) as exit_info:
+            main(["--help"])
+        self.assertEqual(exit_info.exception.code, 0)
+        endpoint_help = next(line for line in stdout.getvalue().splitlines() if line.startswith("  --endpoint "))
+        self.assertIn("--endpoint [label=]host:port", endpoint_help)
 
     def test_documented_commands_parse_and_target_the_validator_rpc_port(self) -> None:
         for relative, minimum in (("docs/python/quickstart.md", 4), ("docs/rpc/examples.md", 3)):
