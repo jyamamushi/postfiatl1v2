@@ -288,6 +288,13 @@ class ReleaseResultTests(unittest.TestCase):
 
 
 class StatusAndCheckpointTests(unittest.TestCase):
+    def test_read_release_state_reports_vault_totals_one_atom_apart(self):
+        # MockRpc starts with 1,000,000 atoms locked; 0xf423f is 999,999 atoms released.
+        rpc = MockRpc({(LOCK, "totalReleased()"): word("f423f")})
+        reads = relay.read_release_state(rpc, LOCK, VALUES)
+        self.assertEqual(reads["lock.totalLocked"], 1_000_000)
+        self.assertEqual(reads["lock.totalReleased"], 999_999)
+
     def test_checkpoint_report_says_how_far_behind_the_verifier_is(self):
         values = dict(VALUES)
         reads = relay.read_release_state(MockRpc(), LOCK, values)
