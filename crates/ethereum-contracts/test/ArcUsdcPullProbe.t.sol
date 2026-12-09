@@ -60,4 +60,23 @@ contract ArcUsdcPullProbeTest {
         (bool ok,) = address(probe).call(abi.encodeCall(ArcUsdcPullProbe.pull, (address(token), 1_000_000)));
         require(!ok, "unapproved pull unexpectedly succeeded");
     }
+
+    function testInsufficientAllowanceRevertsWithoutChangingBalancesOrAllowance() public {
+        uint256 amount = 1_000_000;
+        require(token.approve(address(probe), amount - 1), "approve failed");
+        uint256 senderBefore = token.balanceOf(address(this));
+        uint256 recipientBefore = token.balanceOf(address(probe));
+        uint256 allowanceBefore = token.allowance(address(this), address(probe));
+
+        (bool ok, bytes memory reason) =
+            address(probe).call(abi.encodeCall(ArcUsdcPullProbe.pull, (address(token), amount)));
+
+        require(!ok, "insufficient-allowance pull unexpectedly succeeded");
+        require(
+            keccak256(reason) == keccak256(abi.encodeWithSignature("Error(string)", "allowance")), "wrong revert reason"
+        );
+        require(token.balanceOf(address(this)) == senderBefore, "sender balance changed");
+        require(token.balanceOf(address(probe)) == recipientBefore, "recipient balance changed");
+        require(token.allowance(address(this), address(probe)) == allowanceBefore, "allowance changed");
+    }
 }
