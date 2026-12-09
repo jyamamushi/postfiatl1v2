@@ -56,6 +56,28 @@ contract ArcUsdcPullProbeTest {
         require(token.allowance(address(this), address(probe)) == 0, "allowance not consumed");
     }
 
+    function testFuzzSequentialPullAccounting(uint256 firstSeed, uint256 secondSeed) public {
+        uint256 sourceBefore = token.balanceOf(address(this));
+        uint256 recipientBefore = token.balanceOf(address(probe));
+
+        // Leave at least one unit for the second pull, then use at most the remainder.
+        uint256 firstAmount = 1 + firstSeed % (sourceBefore - 1);
+        uint256 secondAmount = 1 + secondSeed % (sourceBefore - firstAmount);
+        require(token.approve(address(probe), sourceBefore), "approve failed");
+
+        probe.pull(address(token), firstAmount);
+        require(token.balanceOf(address(this)) == sourceBefore - firstAmount, "source mismatch after first pull");
+        require(token.balanceOf(address(probe)) == recipientBefore + firstAmount, "recipient mismatch after first pull");
+
+        probe.pull(address(token), secondAmount);
+        uint256 totalPulled = firstAmount + secondAmount;
+        uint256 sourceAfter = token.balanceOf(address(this));
+        uint256 recipientAfter = token.balanceOf(address(probe));
+        require(sourceAfter == sourceBefore - totalPulled, "source mismatch after second pull");
+        require(recipientAfter == recipientBefore + totalPulled, "recipient mismatch after second pull");
+        require(sourceAfter + recipientAfter == sourceBefore + recipientBefore, "combined balance changed");
+    }
+
     function testPullRejectsWithoutAllowance() public {
         (bool ok,) = address(probe).call(abi.encodeCall(ArcUsdcPullProbe.pull, (address(token), 1_000_000)));
         require(!ok, "unapproved pull unexpectedly succeeded");
