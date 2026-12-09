@@ -37,7 +37,14 @@ contract MockArcUsdc {
     }
 }
 
+interface VmArcUsdcPullProbe {
+    function expectEmit(bool checkTopic1, bool checkTopic2, bool checkTopic3, bool checkData, address emitter) external;
+}
+
 contract ArcUsdcPullProbeTest {
+    VmArcUsdcPullProbe private constant vm =
+        VmArcUsdcPullProbe(address(uint160(uint256(keccak256("hevm cheat code")))));
+
     ArcUsdcPullProbe private probe;
     MockArcUsdc private token;
 
@@ -53,6 +60,20 @@ contract ArcUsdcPullProbeTest {
 
         require(token.balanceOf(address(probe)) == 1_000_000, "probe balance mismatch");
         require(token.balanceOf(address(this)) == 0, "sender balance mismatch");
+        require(token.allowance(address(this), address(probe)) == 0, "allowance not consumed");
+    }
+
+    function testPullWithExactAllowanceSucceedsAndConsumesAllowance() public {
+        uint256 amount = 400_000;
+        require(token.approve(address(probe), amount), "approve failed");
+        require(token.allowance(address(this), address(probe)) == amount, "allowance not exact");
+
+        vm.expectEmit(true, true, false, true, address(probe));
+        emit ArcUsdcPullProbe.Pulled(address(token), address(this), amount);
+        probe.pull(address(token), amount);
+
+        require(token.balanceOf(address(this)) == 600_000, "sender balance mismatch");
+        require(token.balanceOf(address(probe)) == amount, "probe balance mismatch");
         require(token.allowance(address(this), address(probe)) == 0, "allowance not consumed");
     }
 
