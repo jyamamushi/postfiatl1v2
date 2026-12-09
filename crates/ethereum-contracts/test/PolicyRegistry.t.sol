@@ -87,6 +87,46 @@ contract PolicyRegistryTest {
         );
     }
 
+    function testFuzzPreservesOriginalPolicyAcrossUnrelatedRegistrations(uint64 seed, uint8 count) public {
+        bytes32 original_id = _registerPolicy(10, 20);
+        MarketOpsEnvelope memory original_envelope = _envelope(10);
+        _assertEq(registry.policyIdForEnvelope(original_envelope), original_id, "original lookup before insertions");
+        PolicyRegistry.Policy memory original = registry.getPolicy(original_id);
+        _assertTrue(original.registered, "original registered before insertions");
+
+        uint256 registrations = 2 + uint256(count) % 7;
+        for (uint256 i = 1; i <= registrations; ++i) {
+            // The index and field tags give each insertion nonzero fields distinct from the original fixture.
+            uint256 identity = (uint256(seed) << 16) | (i << 8);
+            bytes32 unrelated_venue = bytes32(identity | 4);
+            bytes32 unrelated_id = registry.registerPolicy(
+                bytes32(identity | 1),
+                bytes32(identity | 2),
+                bytes32(identity | 3),
+                unrelated_venue,
+                bytes32(identity | 5),
+                bytes32(identity | 6),
+                21 + uint64(i),
+                0
+            );
+            _assertTrue(unrelated_id != original_id, "unrelated policy id differs");
+            _assertEq(registry.getPolicy(unrelated_id).venue_id, unrelated_venue, "unrelated venue stored");
+
+            bytes32 looked_up_id = registry.policyIdForEnvelope(original_envelope);
+            _assertEq(looked_up_id, original_id, "original lookup after insertion");
+            PolicyRegistry.Policy memory current = registry.getPolicy(looked_up_id);
+            _assertEq(current.program_id, original.program_id, "original program id");
+            _assertEq(current.policy_hash, original.policy_hash, "original policy hash");
+            _assertEq(current.parameter_hash, original.parameter_hash, "original parameter hash");
+            _assertEq(current.venue_id, original.venue_id, "original venue id");
+            _assertEq(current.pool_config_hash, original.pool_config_hash, "original pool config hash");
+            _assertEq(current.hook_code_hash, original.hook_code_hash, "original hook code hash");
+            _assertEq64(current.activation_epoch, original.activation_epoch, "original activation epoch");
+            _assertEq64(current.deactivation_epoch, original.deactivation_epoch, "original deactivation epoch");
+            _assertTrue(current.registered == original.registered, "original registration flag");
+        }
+    }
+
     function testRejectsInvalidRegistrationEpochsAndZeroFields() public {
         _expectRevertRegister(
             PROGRAM_ID, POLICY_HASH, PARAMETER_HASH, VENUE_ID, POOL_CONFIG_HASH, HOOK_CODE_HASH, 10, 10
