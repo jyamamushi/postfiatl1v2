@@ -87,6 +87,34 @@ contract PolicyRegistryTest {
         );
     }
 
+    function testSamePolicyHashRegistersDistinctRecordsAtDistinctVenues() public {
+        bytes32 second_venue_id = bytes32(uint256(0x3a));
+        bytes32 first_id = _registerPolicy(10, 0);
+        bytes32 second_id = registry.registerPolicy(
+            PROGRAM_ID, POLICY_HASH, PARAMETER_HASH, second_venue_id, POOL_CONFIG_HASH, HOOK_CODE_HASH, 10, 0
+        );
+
+        _assertTrue(first_id != second_id, "venues have distinct policy ids");
+
+        PolicyRegistry.Policy memory expected = PolicyRegistry.Policy({
+            program_id: PROGRAM_ID,
+            policy_hash: POLICY_HASH,
+            parameter_hash: PARAMETER_HASH,
+            venue_id: VENUE_ID,
+            pool_config_hash: POOL_CONFIG_HASH,
+            hook_code_hash: HOOK_CODE_HASH,
+            activation_epoch: 10,
+            deactivation_epoch: 0,
+            registered: true
+        });
+        _assertEq(keccak256(abi.encode(registry.getPolicy(first_id))), keccak256(abi.encode(expected)), "first record");
+
+        expected.venue_id = second_venue_id;
+        _assertEq(
+            keccak256(abi.encode(registry.getPolicy(second_id))), keccak256(abi.encode(expected)), "second record"
+        );
+    }
+
     function testRejectsInvalidRegistrationEpochsAndZeroFields() public {
         _expectRevertRegister(
             PROGRAM_ID, POLICY_HASH, PARAMETER_HASH, VENUE_ID, POOL_CONFIG_HASH, HOOK_CODE_HASH, 10, 10
