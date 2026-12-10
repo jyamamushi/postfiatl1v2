@@ -6,6 +6,7 @@ import {WETHBridgeVaultL1} from "../src/WETHBridgeVaultL1.sol";
 
 interface WETHVaultVm {
     function load(address target, bytes32 slot) external view returns (bytes32);
+    function prank(address sender) external;
 }
 
 contract WETHVaultMockToken is IERC20BridgeTokenV2 {
@@ -112,6 +113,28 @@ contract WETHBridgeVaultL1Test {
         require(token.balanceOf(WITHDRAW_RECIPIENT) - beforeBalance == ONE_ETH_WEI, "recipient WETH");
         require(vault.totalObligations() == ONE_ETH_ATOMS, "remaining atoms");
         require(token.balanceOf(address(vault)) == ONE_ETH_WEI, "remaining WETH");
+    }
+
+    function testUnsolicitedWethDoesNotChangeBridgeAccounting() public {
+        _deposit(ONE_ETH_ATOMS);
+        uint256 vaultBefore = token.balanceOf(address(vault));
+        uint256 obligationsBefore = vault.totalObligations();
+        require(vaultBefore == ONE_ETH_WEI, "deposit WETH");
+        require(obligationsBefore == ONE_ETH_ATOMS, "deposit obligations");
+
+        address donor = address(0xD0);
+        uint256 donationWei = 0.25 ether;
+        token.mint(donor, donationWei);
+        VM.prank(donor);
+        require(token.transfer(address(vault), donationWei), "donor transfer failed");
+        require(token.balanceOf(address(vault)) == vaultBefore + donationWei, "donation WETH delta");
+        require(vault.totalObligations() == obligationsBefore, "donation changed obligations");
+
+        uint256 recipientBefore = token.balanceOf(WITHDRAW_RECIPIENT);
+        vault.withdrawWithProof(bytes(""), bytes(""));
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == recipientBefore + ONE_ETH_WEI, "withdrawal WETH delta");
+        require(vault.totalObligations() == 0, "withdrawal left obligations");
+        require(token.balanceOf(address(vault)) == donationWei, "withdrawal changed surplus");
     }
 
     function testMultipleNotesCanExceedOldWeiU64Ceiling() public {
