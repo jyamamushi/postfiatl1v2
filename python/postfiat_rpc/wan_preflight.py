@@ -157,7 +157,7 @@ def collect_rpc_preflight(
         status = _rpc_result(client.status)
         server_info = _rpc_result(client.server_info)
         mempool_status = _rpc_result(client.mempool_status)
-        mempool_result = mempool_status.get("result") if mempool_status.get("ok") else {}
+        mempool_result = mempool_status.get("result")
         entries.append(
             {
                 **endpoint.to_dict(),

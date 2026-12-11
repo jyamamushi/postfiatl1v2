@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
-from postfiat_rpc.wan_preflight import default_validator_endpoints, summarize_preflight
+from postfiat_rpc.wan_preflight import (
+    ValidatorEndpoint,
+    collect_rpc_preflight,
+    default_validator_endpoints,
+    summarize_preflight,
+)
 
 
 def entry(
@@ -40,6 +46,50 @@ def entry(
 
 
 class WanPreflightTests(unittest.TestCase):
+    @patch("postfiat_rpc.wan_preflight.PostFiatRpcClient")
+    def test_failed_mempool_read_reports_unknown_not_zero(self, client_factory) -> None:
+        endpoint = ValidatorEndpoint("validator-fixture", "validator.invalid", 12345)
+        client = client_factory.return_value
+        client.status.return_value = {"block_height": 10}
+        client.server_info.return_value = {"rpc": {"read_only": True}}
+        tx_ids = [f"fixture-tx-{i}" for i in range(22)]
+
+        with self.subTest(read="failed"):
+            client.mempool_status.side_effect = RuntimeError("synthetic read failure")
+            [report] = collect_rpc_preflight([endpoint], timeout_seconds=1)
+
+            self.assertIsNone(report["mempool_status"]["summary"]["total"])
+            self.assertEqual({}, report["mempool_status"]["summary"]["queues"])
+            self.assertIs(report["reachable"], False)
+            self.assertEqual("synthetic read failure", report["mempool_status"]["error"])
+
+        with self.subTest(read="empty"):
+            client.mempool_status.side_effect = None
+            client.mempool_status.return_value = {"ready": []}
+            [report] = collect_rpc_preflight([endpoint], timeout_seconds=1)
+
+            self.assertEqual(0, report["mempool_status"]["summary"]["total"])
+            self.assertIs(report["reachable"], True)
+
+        with self.subTest(read="nonempty"):
+            client.mempool_status.return_value = {
+                "ready": [{"tx_id": tx_id} for tx_id in tx_ids],
+                "deferred": [{"tx_id": "fixture-deferred"}],
+            }
+            [report] = collect_rpc_preflight([endpoint], timeout_seconds=1)
+
+            self.assertEqual(
+                {
+                    "total": 23,
+                    "queues": {
+                        "ready": {"count": 22, "tx_ids": tx_ids[:20]},
+                        "deferred": {"count": 1, "tx_ids": ["fixture-deferred"]},
+                    },
+                },
+                report["mempool_status"]["summary"],
+            )
+            self.assertIs(report["reachable"], True)
+
     def test_default_preflight_never_silently_targets_live_infrastructure(self) -> None:
         endpoints = default_validator_endpoints()
         self.assertEqual(6, len(endpoints))
