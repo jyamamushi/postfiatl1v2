@@ -114,6 +114,69 @@ class LatencyTests(unittest.TestCase):
         self.assertEqual(summary["p50_ms"], 10.0)
         self.assertEqual(summary["max_ms"], 30.0)
 
+    def test_summarize_durations_excludes_invalid_success_timings(self) -> None:
+        category = "native_pft"
+        invalid_timings = {
+            "missing": {},
+            "null": {"duration_ms": None},
+            "nonnumeric": {"duration_ms": "invalid"},
+            "overflow": {"duration_ms": 10**400},
+            "negative": {"duration_ms": -1},
+            "nan": {"duration_ms": float("nan")},
+            "positive infinity": {"duration_ms": float("inf")},
+            "negative infinity": {"duration_ms": float("-inf")},
+            "true": {"duration_ms": True},
+            "false": {"duration_ms": False},
+        }
+        invalid_events = [
+            {"category": category, "ok": True, **timing}
+            for timing in invalid_timings.values()
+        ]
+        for case, event in zip(invalid_timings, invalid_events):
+            with self.subTest(case=case):
+                self.assertEqual(
+                    summarize_durations([event], category),
+                    {
+                        "count": 0,
+                        "failure_count": 1,
+                        "p50_ms": None,
+                        "p90_ms": None,
+                        "p95_ms": None,
+                        "p99_ms": None,
+                        "max_ms": None,
+                    },
+                )
+
+        valid_events = []
+        for duration, expected in ((20, 20.0), ("12.5", 12.5), (0, 0.0), (8.125, 8.125)):
+            event = {"category": category, "ok": True, "duration_ms": duration}
+            valid_events.append(event)
+            with self.subTest(duration=duration):
+                summary = summarize_durations([event], category)
+                self.assertEqual(summary["count"], 1)
+                self.assertEqual(summary["failure_count"], 0)
+                self.assertEqual(summary["p50_ms"], expected)
+
+        other_events = [
+            {"category": category, "ok": False, "duration_ms": 100},
+            {"category": category, "ok": 1, "duration_ms": 100},
+            {"category": "payment_v2", "ok": True, "duration_ms": 999},
+            {"category": "payment_v2", "ok": True},
+            {"category": "payment_v2", "ok": False},
+        ]
+        self.assertEqual(
+            summarize_durations(valid_events + invalid_events + other_events, category),
+            {
+                "count": 4,
+                "failure_count": len(invalid_events) + 2,
+                "p50_ms": 8.125,
+                "p90_ms": 20.0,
+                "p95_ms": 20.0,
+                "p99_ms": 20.0,
+                "max_ms": 20.0,
+            },
+        )
+
     def test_finality_summary_preserves_proxy_route_timing(self) -> None:
         summary = _finality_summary({
             "tx_id": "tx1",
