@@ -71,12 +71,16 @@ impl NodeStore {
             }
             Err(error) => return Err(error),
         };
-        if record.schema != STORAGE_BACKEND_MODE_SCHEMA
-            || record.comparison_only != record.mode.is_comparison_only()
-        {
+        if record.schema != STORAGE_BACKEND_MODE_SCHEMA {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "storage_backend_mode_invalid: authenticated backend-mode record is inconsistent",
+                "storage_backend_mode_invalid: schema mismatch in authenticated backend-mode record",
+            ));
+        }
+        if record.comparison_only != record.mode.is_comparison_only() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "storage_backend_mode_invalid: comparison_only mismatch in authenticated backend-mode record",
             ));
         }
         Ok(record.mode)
@@ -186,6 +190,35 @@ mod tests {
                 .expect("clock")
                 .as_nanos()
         ))
+    }
+
+    #[test]
+    fn backend_mode_record_reports_inconsistent_field() {
+        for (schema, comparison_only, field) in [
+            ("unsupported-schema", true, "schema"),
+            (STORAGE_BACKEND_MODE_SCHEMA, false, "comparison_only"),
+        ] {
+            let dir = test_dir("postfiat-storage-backend-mode-inconsistent");
+            let store = NodeStore::new(&dir);
+            store
+                .write_json(
+                    dir.join(STORAGE_BACKEND_MODE_FILE),
+                    &StorageBackendModeRecordV1 {
+                        schema: schema.to_owned(),
+                        mode: StorageBackendMode::LegacyJsonl,
+                        comparison_only,
+                    },
+                )
+                .expect("write authenticated mode record");
+            let result = store.storage_backend_mode();
+            fs::remove_dir_all(dir).expect("cleanup");
+
+            let error = result.expect_err("reject inconsistent mode record");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            let message = error.to_string();
+            assert!(message.starts_with("storage_backend_mode_invalid:"));
+            assert!(message.contains(field), "expected {field} in {message}");
+        }
     }
 
     #[test]
