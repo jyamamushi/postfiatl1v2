@@ -57,6 +57,10 @@ GATE_ROW_RE = re.compile(
     r"^\|\s*(?P<gate>G[0-7])\s+—\s+(?P<name>[^|]+?)\s*\|\s*(?P<state>[^|]+?)\s*\|"
 )
 LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+REGISTRY_ENTRY_RE = re.compile(
+    r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])[ \t]+\[[^\]]+\]\((?P<target>[^)\s]+)\)"
+)
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 @dataclass
@@ -267,17 +271,30 @@ def parse_gate_table(text: str, path: str) -> list[GateRow]:
 
 
 def parse_plans_readme(text: str, path: str) -> dict[str, Any]:
-    """Locate the testnet-path milestone in the plans registry."""
-    section = None
+    """Locate an exact testnet-path list entry in its registry section."""
+    milestone = MILESTONE_PATH.rsplit("/", 1)[-1]
+    section = ""
+    fence = ""
     for line_number, line in enumerate(text.splitlines(), start=1):
+        fence_match = FENCE_RE.match(line)
+        if fence_match:
+            marker, tail = fence_match.groups()
+            if fence:
+                if marker.startswith(fence) and not tail.strip():
+                    fence = ""
+            elif marker[0] == "~" or "`" not in tail:
+                fence = marker
+            continue
+        if fence:
+            continue
         if line.startswith("## "):
             section = line[3:].strip()
             continue
-        if "l1v2-public-testnet-path-milestone.md" in line:
-            state = (
-                f"LISTED {section.upper()}" if section in ("Active", "Completed") else UNKNOWN
-            )
-            return {"state": state, "file": path, "line": line_number}
+        if section not in ("Active", "Completed"):
+            continue
+        entry = REGISTRY_ENTRY_RE.match(line)
+        if entry and entry.group("target") == f"{section.lower()}/{milestone}":
+            return {"state": f"LISTED {section.upper()}", "file": path, "line": line_number}
     return {"state": UNKNOWN, "file": path, "line": 1}
 
 
