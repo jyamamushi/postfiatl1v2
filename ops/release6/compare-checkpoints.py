@@ -17,8 +17,9 @@ def check(row, args):
     proofs = []
     for binary, revision in [(args.r5, "ac91a1f4"), (args.r6, args.revision)]:
         status = cli(binary, store, "status")
-        observed = {k: status[k] for k in row}
-        if observed != {**row, "build_git_revision": revision}:
+        expected = {**row, "build_git_revision": revision}
+        observed = {k: status[k] for k in expected}
+        if observed != expected:
             raise ValueError(f"{store.name} status mismatch: {observed}")
         del status["build_git_revision"]
         statuses.append(status)
