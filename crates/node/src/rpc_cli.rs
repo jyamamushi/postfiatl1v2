@@ -2208,7 +2208,8 @@ fn write_rpc_serve_response<W: Write>(stream: &mut W, response: RpcResponse, lim
             let written = stream.write_all(&json).and_then(|_| stream.flush()).is_ok();
             return (response, written);
         }
-        Ok(json) => json.len(),
+        // The rejected frame would also include the terminating newline.
+        Ok(json) => json.len() + 1,
         Err(error) => {
             let response = rpc_serve_error_response(
                 &response.id,
