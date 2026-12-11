@@ -21,6 +21,7 @@ import re
 import subprocess
 import threading
 import time
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -733,7 +734,7 @@ class SnapshotCache:
             if force or self._snapshot is None or expired:
                 self._snapshot = self.collector.collect()
                 self._collected_monotonic = time.monotonic()
-            return self._snapshot
+            return deepcopy(self._snapshot)
 
 
 class CobaltUiServer(ThreadingHTTPServer):
