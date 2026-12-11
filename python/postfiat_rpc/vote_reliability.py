@@ -341,8 +341,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    validators = [name.strip() for name in args.validators.split(",") if name.strip()] if args.validators else None
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    validators = None
+    if args.validators is not None:
+        validators = [name.strip() for name in args.validators.split(",")]
+        if "" in validators:
+            parser.error("--validators must not contain empty entries")
     try:
         report = derive_reliability(args.records, args.from_height, args.to_height, validators)
     except VoteRecordConflict as error:
