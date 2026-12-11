@@ -260,6 +260,11 @@ def account_tx_history_summary(path: Path) -> dict[str, Any]:
         }
     try:
         data = load_json(path)
+        if not isinstance(data, dict):
+            raise ValueError("history report must be an object")
+        endpoints = data.get("endpoints", [])
+        if not isinstance(endpoints, list):
+            raise ValueError("history report endpoints must be a list")
     except Exception as error:
         return {
             "passed": False,
@@ -274,7 +279,7 @@ def account_tx_history_summary(path: Path) -> dict[str, Any]:
         }
 
     endpoint_summaries = []
-    for endpoint in data.get("endpoints", []):
+    for endpoint in endpoints:
         if not isinstance(endpoint, dict):
             continue
         checks = endpoint.get("checks", {})
