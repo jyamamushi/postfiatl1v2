@@ -10,6 +10,8 @@ import io
 import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -127,6 +129,31 @@ class BlockByteAccountTest(unittest.TestCase):
             path.write_text("\n".join(rows) + "\n")
             blocks = module.load_blocks(Path(folder))
             self.assertEqual([b["header"]["height"] for b in blocks], [1, 2])
+
+    def test_append_jsonl_parse_error_reports_physical_line_number(self):
+        module = load()
+        records = [{"height": 2}, {"height": 3}]
+        malformed = '{"synthetic row": }'
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "blocks.append.jsonl"
+            path.write_text(f"\n{json.dumps(records[0])}\n{malformed}\n")
+            result = subprocess.run(
+                [sys.executable, "scripts/block-byte-account", str(path)],
+                cwd=ROOT, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertTrue(result.stderr.startswith("blocks.append.jsonl:3:19: "),
+                            result.stderr.rstrip().split("\n")[-1])
+            self.assertNotIn("synthetic row", result.stderr)
+            self.assertNotIn(str(path.parent), result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
+            plain = Path(folder) / "plain.jsonl"
+            plain.write_text("\n" + "".join(json.dumps(record) + "\n" for record in records))
+            wrapped = Path(folder) / "wrapped.jsonl"
+            write_envelopes(wrapped, records)
+            self.assertEqual(module.load_blocks(plain), records)
+            self.assertEqual(module.load_blocks(wrapped), records)
 
     def test_data_folder_merges_tagged_blocks_json_and_the_append_log(self):
         # After snapshot-import (or a prune) blocks.json holds the old blocks
