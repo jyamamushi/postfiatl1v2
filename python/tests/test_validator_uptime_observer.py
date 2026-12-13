@@ -25,6 +25,9 @@ import subprocess
 import sys
 import threading
 import unittest
+from unittest.mock import call, patch
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "scripts"
@@ -400,6 +403,90 @@ class ObserverSimulation(unittest.TestCase):
             with self.assertRaises(contract.FeedRejected):
                 contract.verify_feed(feed, schema=schema, keyset=keyset, now_utc=now,
                                      verify_signature=lambda *_: True)
+
+
+def activation_run_args(tmp_path):
+    return ["run", "--source", "tcp://dummy.invalid:9000", "--network", "l1-testnet",
+            "--keyset-id", "dummy", "--key-file", str(tmp_path / "key.json"),
+            "--state-file", str(tmp_path / "state.json"), "--output", str(tmp_path / "output.json"),
+            "--now", contract.format_utc(START)]
+
+
+@pytest.mark.parametrize(("contents", "diagnostic"), [
+    (None, "cannot read"),
+    ("directory", "cannot read"),
+    (b"\xff", "UTF-8"),
+    (b"{", "invalid JSON"),
+    (b"[]", "JSON object"),
+    (b"null", "JSON object"),
+    (b'{"dummy": 123}', "YYYY-MM-DD string"),
+    (b'{"dummy": "2026-1-01"}', "valid YYYY-MM-DD date"),
+    (b'{"dummy": "20261101"}', "valid YYYY-MM-DD date"),
+    (b'{"dummy": "2025-02-29"}', "valid YYYY-MM-DD date"),
+    (b'{"dummy": "1969-12-31"}', "valid YYYY-MM-DD date"),
+    (b'{"dummy\\nvalidator": "not a date"}', "valid YYYY-MM-DD date"),
+])
+def test_activation_file_reports_local_errors_before_poll(tmp_path, capsys, contents, diagnostic):
+    activation = tmp_path / "activation.json"
+    if contents == "directory":
+        activation.mkdir()
+    elif contents is not None:
+        activation.write_bytes(contents)
+    state_file, output = tmp_path / "state.json", tmp_path / "output.json"
+    state_text = json.dumps({"schema": observer.STATE_SCHEMA})
+    state_file.write_text(state_text, encoding="utf-8")
+    output.write_bytes(b"existing output")
+
+    with (patch.object(observer, "Source", side_effect=AssertionError("Source constructed for invalid input")) as source,
+          patch.object(observer, "poll") as poll, patch.object(observer, "attest") as attest,
+          patch.object(observer, "atomic_write_json") as write):
+        assert observer.main([*activation_run_args(tmp_path), "--activation-file", str(activation)]) != 0
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("validator-uptime-observer: --activation-file:")
+    assert diagnostic in captured.err
+    assert "Traceback" not in captured.err and len(captured.err.splitlines()) == 1
+    assert len(captured.err) < 200
+    for operation in (source, poll, attest, write):
+        operation.assert_not_called()
+    assert state_file.read_text(encoding="utf-8") == state_text
+    assert output.read_bytes() == b"existing output"
+
+
+@pytest.mark.parametrize("mapping", [None, {}, {"dummy": "2024-02-29", "unknown": "2099-01-01"}])
+def test_valid_activation_file_passes_exact_mapping_to_poll(tmp_path, mapping):
+    argv = activation_run_args(tmp_path)
+    if mapping is not None:
+        activation = tmp_path / "activation.json"
+        activation.write_text(json.dumps(mapping), encoding="utf-8")
+        argv += ["--activation-file", str(activation)]
+    state = {"last_height": 7}
+    rows = [{"validator_id": "dummy", "access_state": "active", "access_state_reason": "stub"}]
+    envelope = {"stub": "attestation"}
+    with (patch.object(observer, "Source") as source, patch.object(observer, "poll", return_value=state) as poll,
+          patch.object(observer, "build_rows", return_value=rows),
+          patch.object(observer, "attest", return_value=envelope) as attest,
+          patch.object(observer, "atomic_write_json") as write):
+        assert observer.main(argv) == 0
+
+    source.assert_called_once_with("tcp://dummy.invalid:9000")
+    poll.assert_called_once_with(None, [source.return_value], "l1-testnet", START, mapping)
+    attest.assert_called_once_with(state, rows, "dummy", tmp_path / "key.json", "postfiat-node", START)
+    assert write.call_args_list == [call(tmp_path / "output.json", envelope), call(tmp_path / "state.json", state)]
+
+
+def test_matched_future_activation_date_is_still_refused_in_poll(tmp_path, capsys):
+    activation = tmp_path / "activation.json"
+    activation.write_text(json.dumps({VALIDATORS[0]: (START.date() + contract.DAY).isoformat()}), encoding="utf-8")
+    with (patch.object(observer, "Source", return_value=InProcessSource(Chain(), True)) as source,
+          patch.object(observer, "attest") as attest, patch.object(observer, "atomic_write_json") as write):
+        assert observer.main([*activation_run_args(tmp_path), "--activation-file", str(activation)]) != 0
+
+    source.assert_called_once_with("tcp://dummy.invalid:9000")
+    assert f"activation date of {VALIDATORS[0]} is after today" in capsys.readouterr().err
+    attest.assert_not_called()
+    write.assert_not_called()
 
 
 class ObserverRefusals(unittest.TestCase):

@@ -31,7 +31,9 @@ import argparse
 import hashlib
 import importlib
 import json
+import re
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -60,31 +62,73 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _load_previous_manifest(path: Path) -> tuple[dict[str, dict], list[dict]]:
+    """Validate the saved data used to carry forward pins and failures."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}, []
+    except UnicodeDecodeError:
+        raise ValueError("expected a UTF-8 manifest") from None
+    except OSError as exc:
+        raise ValueError(f"cannot read manifest: {exc.strerror}") from None
+
+    def reject_constant(_: str) -> None:
+        raise ValueError("non-JSON constant")
+
+    try:
+        previous = json.loads(raw, parse_constant=reject_constant)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid JSON at line {exc.lineno}, column {exc.colno}") from None
+    except (ValueError, RecursionError):
+        raise ValueError("invalid or unsupported JSON") from None
+
+    if not isinstance(previous, dict):
+        raise ValueError("expected a manifest object")
+    if previous.get("network") != NETWORK:
+        raise ValueError(f"network must be {NETWORK}")
+    rounds = previous.get("rounds")
+    if not isinstance(rounds, dict):
+        raise ValueError("rounds must be an object")
+    for index, (key, entry) in enumerate(rounds.items(), start=1):
+        if re.fullmatch(r"[1-9][0-9]*", key) is None:
+            raise ValueError(f"rounds entry {index} must have a canonical positive decimal key")
+        if not isinstance(entry, dict):
+            raise ValueError(f"rounds entry {index} must be an object")
+
+    failures = previous.get("failures")
+    if not isinstance(failures, list):
+        raise ValueError("failures must be an array")
+    for index, failure in enumerate(failures):
+        if not isinstance(failure, dict):
+            raise ValueError(f"failures[{index}] must be an object")
+        number = failure.get("round")
+        if type(number) is not int or number <= 0:
+            raise ValueError(f"failures[{index}].round must be a positive integer")
+        # The fetcher writes null for a failure not tied to a specific file.
+        file = failure.get("file")
+        if file is not None and not isinstance(file, str):
+            raise ValueError(f"failures[{index}].file must be a string or null when present")
+    return rounds, failures
+
+
 def fetch(rounds: list[int]) -> int:
+    try:
+        previous_rounds, previous_failures = _load_previous_manifest(MANIFEST_PATH)
+    except ValueError as exc:
+        print(f"{MANIFEST_PATH}: {exc}; fix the saved manifest before retrying.", file=sys.stderr)
+        return 1
+
     harness = _load_harness()
+    # Keep pins and failures for every round not being refreshed.
+    fetched = {str(number) for number in rounds}
     manifest: dict = {
         "network": NETWORK,
         "service": harness.SERVICE_URLS[NETWORK],
         "harness": "dynamic-unl-scoring/scripts/replay_model_candidate.py fetch",
-        "rounds": {},
-        "failures": [],
+        "rounds": {key: entry for key, entry in previous_rounds.items() if key not in fetched},
+        "failures": [failure for failure in previous_failures if str(failure["round"]) not in fetched],
     }
-    if MANIFEST_PATH.exists():
-        # A partial re-run must not destroy the pins of unfetched rounds:
-        # carry the previous manifest's entries for every round not being
-        # fetched now, and drop its stale entries for the rounds that are.
-        previous = json.loads(MANIFEST_PATH.read_text())
-        fetched = {str(number) for number in rounds}
-        manifest["rounds"] = {
-            key: value
-            for key, value in previous.get("rounds", {}).items()
-            if key not in fetched
-        }
-        manifest["failures"] = [
-            failure
-            for failure in previous.get("failures", [])
-            if str(failure.get("round")) not in fetched
-        ]
     exit_code = 0
 
     for round_number in rounds:
@@ -140,9 +184,9 @@ def fetch(rounds: list[int]) -> int:
 
     manifest["rounds"] = {
         key: manifest["rounds"][key]
-        for key in sorted(manifest["rounds"], key=int)
+        for key in sorted(manifest["rounds"], key=Decimal)
     }
-    manifest["failures"].sort(key=lambda f: (f["round"], f["file"] or ""))
+    manifest["failures"].sort(key=lambda f: (f["round"], f.get("file") or ""))
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=1) + "\n")
     print(f"wrote {MANIFEST_PATH.name} ({len(rounds)} rounds fetched, "
           f"{len(manifest['rounds'])} pinned, {len(manifest['failures'])} failures)")

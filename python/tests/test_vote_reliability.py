@@ -18,6 +18,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from postfiat_rpc.vote_reliability import (
     NOT_AVAILABLE,
@@ -139,6 +140,46 @@ class VoteReliabilityWindowTests(unittest.TestCase):
             )
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(out.getvalue())["status"], "refused_conflicting_records")
+
+    def test_vote_reliability_cli_rejects_empty_validator_elements(self) -> None:
+        argv = ["--records", str(WINDOW), "--from-height", "1", "--to-height", "3"]
+        invalid_values = ("", ",", " \t", ",validator-0", "validator-0,", "validator-0,,validator-1", "validator-0, ,validator-1")
+        for value in invalid_values:
+            out, err = io.StringIO(), io.StringIO()
+            with self.subTest(value=value), patch(
+                "postfiat_rpc.vote_reliability.derive_reliability", return_value={}
+            ) as derive:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as exc:
+                        main([*argv, "--validators", value])
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("usage:", err.getvalue())
+                self.assertIn("--validators", err.getvalue().splitlines()[-1])
+                self.assertEqual(out.getvalue(), "")
+                derive.assert_not_called()
+
+        fixture_ids = ["validator-0", "validator-1", "validator-2", "validator-3"]
+        for extra_args, validators, report_ids in (
+            ([], None, fixture_ids),
+            (
+                ["--validators", " validator-5 ,\tvalidator-4 "],
+                ["validator-5", "validator-4"],
+                [*fixture_ids, "validator-4", "validator-5"],
+            ),
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            with self.subTest(extra_args=extra_args), patch(
+                "postfiat_rpc.vote_reliability.derive_reliability", wraps=derive_reliability
+            ) as derive:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = main([*argv, *extra_args])
+                self.assertEqual(code, 0)
+                self.assertEqual(err.getvalue(), "")
+                derive.assert_called_once_with([str(WINDOW)], 1, 3, validators)
+                rows = _by_validator(json.loads(out.getvalue()))
+                self.assertEqual(list(rows), report_ids)
+                for name in validators or []:
+                    self.assertEqual(rows[name]["uptime_window_bps"], NOT_AVAILABLE)
 
     def test_cli_table(self) -> None:
         out = io.StringIO()

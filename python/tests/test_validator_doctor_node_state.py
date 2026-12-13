@@ -1,4 +1,4 @@
-"""scripts/testnet-validator-doctor: the node_state.json fallback reads the node id."""
+"""Validator doctor data-directory discovery and node-state fallback tests."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "testnet-validator-doctor"
@@ -35,6 +37,46 @@ def load():
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize(
+    ("regular_file", "diagnostic"),
+    [(False, "does not exist"), (True, "is not a directory")],
+    ids=["missing", "regular-file"],
+)
+def test_missing_discovery_root_is_a_cli_error(tmp_path, regular_file, diagnostic):
+    root = tmp_path / "discovery-root"
+    if regular_file:
+        root.touch()
+    doctor = load()
+    args = doctor.parse_args(["--data-root", str(root)])
+
+    with pytest.raises(SystemExit) as exc:
+        doctor.discover_data_dirs(args)
+
+    assert exc.value.code == f"--data-root {root}: {diagnostic}"
+
+
+def test_discovery_root_uses_natural_order(tmp_path):
+    later = tmp_path / "validator-10"
+    earlier = tmp_path / "validator-2"
+    later.mkdir()
+    earlier.mkdir()
+    doctor = load()
+    args = doctor.parse_args(["--data-root", str(tmp_path)])
+
+    assert doctor.discover_data_dirs(args) == [earlier, later]
+
+
+def test_indexed_discovery_keeps_explicit_directory_and_placeholders(tmp_path):
+    root = tmp_path / "missing"
+    explicit = tmp_path / "explicit"
+    doctor = load()
+    args = doctor.parse_args([
+        "--data-dir", str(explicit), "--data-root", str(root), "--validator-count", "2",
+    ])
+
+    assert doctor.discover_data_dirs(args) == [explicit, root / "validator-0", root / "validator-1"]
 
 
 class NodeStateFallbackTest(unittest.TestCase):

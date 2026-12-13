@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   collectExplicitTimingRecords,
@@ -25,6 +30,40 @@ function fixtureRecord(overrides = {}) {
     },
   };
 }
+
+test('phase0 report CLI rejects missing option values', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'phase0-report-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const input = join(dir, 'timing.json');
+  const output = join(dir, 'report.json');
+  await writeFile(input, JSON.stringify(fixtureRecord()));
+  const cli = fileURLToPath(new URL('./zk-latency-phase0-report.mjs', import.meta.url));
+  const run = (...args) => spawnSync(process.execPath, [cli, '--input', input, ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+  });
+
+  for (const option of ['--input', '--out', '--label']) {
+    await t.test(`trailing ${option}`, () => {
+      const { status, stderr, stdout } = run(option);
+      assert.deepEqual({ status, stderr, reportPrinted: stdout !== '' }, {
+        status: 1,
+        stderr: `missing value for ${option}\n`,
+        reportPrinted: false,
+      });
+    });
+  }
+
+  await t.test('valid labeled file output', async () => {
+    const { status, stderr, stdout } = run('--label', 'synthetic', '--out', output);
+    assert.equal(status, 0, stderr);
+    assert.equal(stdout, '');
+    const report = JSON.parse(await readFile(output, 'utf8'));
+    assert.equal(report.ok, true);
+    assert.equal(report.label, 'synthetic');
+    assert.equal(report.explicit_record_count, 1);
+  });
+});
 
 test('phase0 latency report accepts explicit additive wall-clock records', () => {
   const records = collectExplicitTimingRecords('/tmp/run-1-evidence.json', fixtureRecord());

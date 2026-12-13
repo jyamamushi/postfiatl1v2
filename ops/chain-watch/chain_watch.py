@@ -101,6 +101,7 @@ def parse_rpc_endpoints(raw):
     if not raw or not raw.strip():
         raise ValueError("rpc endpoints must not be empty")
     endpoints = []
+    labels = set()
     for item in raw.split(","):
         token = item.strip()
         if not token:
@@ -133,6 +134,9 @@ def parse_rpc_endpoints(raw):
         port = int(port_str)
         if not (1 <= port <= 65535):
             raise ValueError(f"port out of range in endpoint {token!r}")
+        if name in labels:
+            raise ValueError(f"duplicate endpoint label {name!r}")
+        labels.add(name)
         endpoints.append((name, host, port))
     return endpoints
 

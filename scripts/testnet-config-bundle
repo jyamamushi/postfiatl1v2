@@ -38,8 +38,8 @@ require_command() {
 require_positive_integer() {
   local name="$1"
   local value="$2"
-  if ! [[ "$value" =~ ^[0-9]+$ ]] || [ "$value" -lt 1 ]; then
-    echo "$name must be a positive integer" >&2
+  if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
+    echo "$name must be a positive integer in canonical decimal form (no leading zeros)" >&2
     exit 2
   fi
 }
