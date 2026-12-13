@@ -2273,6 +2273,32 @@ class StorageScalingVerifierTests(unittest.TestCase):
     def packet_dir(self, temporary: str) -> Path:
         return Path(temporary) / "packet"
 
+    def test_boolean_is_not_a_material_stage_duration(self) -> None:
+        stage = "proposal_ms"
+        path = MATERIAL_STAGE_PATHS[stage]
+        for value in (True, False, float("nan"), float("inf"), -1):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                StorageScalingVerificationError,
+                r"^performance material stage proposal_ms is invalid$",
+            ):
+                storage_scaling._nested_stage_value(
+                    {"round_timings": {stage: value}}, stage, path
+                )
+
+        for value, expected in ((0, 0.0), (12, 12.0), (2.5, 2.5)):
+            with self.subTest(value=value):
+                result = storage_scaling._nested_stage_value(
+                    {"round_timings": {stage: value}}, stage, path
+                )
+                self.assertIsInstance(result, float)
+                self.assertEqual(result, expected)
+
+        with self.assertRaisesRegex(
+            StorageScalingVerificationError,
+            r"^performance iteration omitted material stage proposal_ms$",
+        ):
+            storage_scaling._nested_stage_value({"round_timings": {}}, stage, path)
+
     def test_packet_enumeration_stops_at_file_and_directory_bounds(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             packet = Path(temporary)
