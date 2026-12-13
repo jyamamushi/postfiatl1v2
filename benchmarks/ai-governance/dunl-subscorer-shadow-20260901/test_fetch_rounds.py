@@ -29,6 +29,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -124,6 +125,89 @@ class FetchRoundsManifestTest(unittest.TestCase):
             manifest["failures"],
             [{"round": 13, "file": "kept.json", "reason": "kept"}],
         )
+
+    def test_partial_refresh_validates_existing_manifest_first(self) -> None:
+        path = fetch_rounds.MANIFEST_PATH
+        rounds_dir = fetch_rounds.ROUNDS_DIR
+        kept_pins = {"kept.json": {"sha256": "bb", "bytes": 2, "labels": ["original"]}}
+        kept_failures = [
+            {"round": 13, "file": "kept.json", "reason": "keep", "detail": {"value": 3}},
+            {"round": 14, "reason": "no file field"},
+            {"round": 15, "file": None, "reason": "required files missing"},
+        ]
+        valid = {
+            "network": "testnet",
+            "rounds": {"13": kept_pins, "12": {"stale.json": {"sha256": "aa", "bytes": 1}}},
+            "failures": [{"round": 12, "file": "stale.json", "reason": "replace"}, *kept_failures],
+        }
+
+        def encoded(data) -> bytes:
+            return json.dumps(data).encode("utf-8")
+
+        invalid = [
+            ("wrong network", encoded({"network": "private-value", "rounds": {}, "failures": []}),
+             "network"),
+            ("invalid UTF-8", b"\xffprivate-value", "UTF-8"),
+            ("invalid JSON", b'{"private-value":}', "JSON"),
+            ("non-JSON constant", encoded(valid | {"extra": float("nan")}), "JSON"),
+            ("wrong root", encoded([]), "object"),
+            ("missing rounds", encoded({"network": "testnet", "failures": []}), "rounds"),
+            ("wrong rounds container", encoded(valid | {"rounds": []}), "rounds"),
+            ("wrong round entry", encoded(valid | {"rounds": {"12": "private-value"}}), "rounds"),
+            ("missing failures", encoded({"network": "testnet", "rounds": {}}), "failures"),
+            ("wrong failures container", encoded(valid | {"failures": {}}), "failures"),
+            ("wrong failure row", encoded(valid | {"failures": ["private-value"]}), "failures[0]"),
+            ("missing failure round", encoded(valid | {"failures": [{}]}), "failures[0].round"),
+            ("wrong failure file", encoded(valid | {"failures": [{"round": 12, "file": 0}]}),
+             "failures[0].file"),
+        ]
+        invalid.extend(
+            (f"round key {key!r}", encoded(valid | {"rounds": {key: {}}}), "rounds")
+            for key in ("", "0", "012", "+12", "-12", " 12", "12\n", "١٢")
+        )
+        invalid.extend(
+            (f"failure round {value!r}", encoded(valid | {"failures": [{"round": value}]}),
+             "failures[0].round")
+            for value in (0, -1, True, 12.0, "12", None)
+        )
+        harness = _stub_harness({"validator_scores": []})
+        harness.fetch_round = Mock(wraps=harness.fetch_round)
+        harness._fetch_json = Mock(wraps=harness._fetch_json)
+        with patch.object(fetch_rounds, "_load_harness", return_value=harness) as load:
+            for case, raw, expected in invalid:
+                with self.subTest(case=case):
+                    path.write_bytes(raw)
+                    stderr = io.StringIO()
+                    with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
+                        code = fetch_rounds.fetch([12])
+                    load.assert_not_called()
+                    harness.fetch_round.assert_not_called()
+                    harness._fetch_json.assert_not_called()
+                    self.assertNotEqual(code, 0)
+                    self.assertIn(path.name, stderr.getvalue())
+                    self.assertIn(expected, stderr.getvalue())
+                    self.assertNotIn("private-value", stderr.getvalue())
+                    self.assertEqual(path.read_bytes(), raw)
+                    self.assertFalse(rounds_dir.exists())
+
+            path.write_bytes(encoded(valid))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(fetch_rounds.fetch([12]), 0)
+                first = path.read_bytes()
+                self.assertEqual(fetch_rounds.fetch([12]), 0)
+            self.assertEqual(path.read_bytes(), first)
+            self.assertEqual([call.args for call in harness.fetch_round.call_args_list],
+                             [("testnet", 12, rounds_dir)] * 2)
+            self.assertTrue(all(f"{BASE}/12/" in call.args[0]
+                                for call in harness._fetch_json.call_args_list))
+
+        manifest = self._manifest()
+        self.assertEqual(list(manifest["rounds"]), ["12", "13"])
+        self.assertEqual(manifest["rounds"]["13"], kept_pins)
+        self.assertNotIn("stale.json", manifest["rounds"]["12"])
+        self.assertIn("outputs/validator_scores.json", manifest["rounds"]["12"])
+        self.assertEqual(manifest["failures"], kept_failures)
+        self.assertEqual(list(rounds_dir.iterdir()), [rounds_dir / "testnet-r12"])
 
     def test_missing_required_artifact_fails_the_run(self) -> None:
         code = self._fetch([12], payload=None)
