@@ -677,15 +677,25 @@ def exchange_guide_table(inventory: dict[str, Any]) -> str:
     for family, posture, authorization, effect in rows:
         items = [item for item in inventory["methods"]
                  if ("finality_submit" if item["requires_finality_submit_switch"] else item["posture"]) == posture]
-        (remote,) = {item["remote_rpc_implemented"] for item in items}
-        (enabled,) = {item["remote_enabled_by_default"] for item in items}
-        transport = "RPC TCP" if remote else "Local CLI"
-        default = "Enabled" if enabled else "Disabled" if remote else "Local only"
-        if posture in switches:
-            default += f" ({switches[posture]})"
-        if posture in {"authorized_protocol_mutation_public", "owned_lane_gated"}:
-            family += "<br>" + ", ".join(f"`{item['method']}`" for item in items)
-        lines.append(f"| {family} | {transport} | {default} | {authorization} | {effect} |")
+        if not items:
+            lines.append(f"| {family} | Not present | - | - | - |")
+            continue
+
+        groups: dict[tuple[bool, bool], list[str]] = {}
+        for item in items:
+            key = (item["remote_rpc_implemented"], item["remote_enabled_by_default"])
+            groups.setdefault(key, []).append(item["method"])
+        show_members = len(groups) > 1 or posture in {"authorized_protocol_mutation_public", "owned_lane_gated"}
+        # Local rows first, then disabled and enabled RPC rows. Keep member order within each row.
+        for (remote, enabled), members in sorted(groups.items()):
+            transport = "RPC TCP" if remote else "Local CLI"
+            default = ("Enabled" if enabled else "Disabled") if remote else "Local only"
+            if remote and posture in switches:
+                default += f" ({switches[posture]})"
+            label = family
+            if show_members:
+                label += "<br>" + ", ".join(f"`{method}`" for method in members)
+            lines.append(f"| {label} | {transport} | {default} | {authorization} | {effect} |")
     return "\n".join(lines) + "\n"
 
 
