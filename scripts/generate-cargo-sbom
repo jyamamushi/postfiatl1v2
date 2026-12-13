@@ -29,7 +29,7 @@ def main() -> int:
     lock_bytes = (ROOT / "Cargo.lock").read_bytes()
     lock = tomllib.loads(lock_bytes.decode())
     checksums = {
-        (entry["name"], entry["version"]): entry.get("checksum")
+        (entry["name"], entry["version"], entry.get("source")): entry.get("checksum")
         for entry in lock["package"]
     }
 
@@ -69,7 +69,7 @@ def main() -> int:
             component["licenses"] = [{"expression": package["license"]}]
         if source:
             component["externalReferences"] = [{"type": "distribution", "url": source}]
-        checksum = checksums.get((name, version))
+        checksum = checksums.get((name, version, source))
         if checksum:
             component["hashes"] = [{"alg": "SHA-256", "content": checksum}]
         components.append(component)
