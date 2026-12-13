@@ -10,7 +10,23 @@ import {
   formatAmountInput,
   formatBalance,
   pftToAtoms,
+  truncateMiddle,
 } from './utils.js';
+
+test('truncateMiddle does not expand display labels', () => {
+  const prefix = 'abcdefghijkl';
+  const suffix = 'mnopqrstuvwx';
+  for (const middle of ['', '1', '12', '123']) {
+    const label = prefix + middle + suffix;
+    assert.equal(truncateMiddle(label), label, `preserve a ${label.length}-unit label`);
+  }
+  assert.equal(truncateMiddle(prefix + '1234' + suffix), 'abcdefghijkl...mnopqrstuvwx');
+  assert.equal(truncateMiddle(prefix + 'y'.repeat(1_000) + suffix), 'abcdefghijkl...mnopqrstuvwx');
+
+  assert.equal(truncateMiddle('ab1yz', 2), 'ab1yz');
+  assert.equal(truncateMiddle('ab123yz', 2), 'ab123yz');
+  assert.equal(truncateMiddle('ab1234yz', 2), 'ab...yz');
+});
 
 test('public wallet defaults are bound to the live WAN devnet domain', () => {
   assert.equal(CHAIN_ID, 'postfiat-wan-devnet-2');

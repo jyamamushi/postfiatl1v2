@@ -27,8 +27,8 @@ function metadataMap(rows = []) {
   return map;
 }
 
-function boundedDisplayName(value, fallback) {
-  const text = String(value || '').trim();
+function boundedDisplayName(registryName, metadataName, fallback) {
+  const text = String(registryName || '').trim() || String(metadataName || '').trim();
   if (!text) return fallback;
   if (text.length > 96 || /[\u0000-\u001f\u007f]/.test(text)) {
     throw new Error('NAVCoin display name is malformed');
@@ -74,10 +74,10 @@ export function navcoinMarketFromRoute(row, assetMetadata = []) {
     wrappedToken,
     handoffController,
     symbol,
-    name: boundedDisplayName(row.native_nav_asset_display_name || navAsset?.display_name, `${symbol} NAVCoin`),
+    name: boundedDisplayName(row.native_nav_asset_display_name, navAsset?.display_name, `${symbol} NAVCoin`),
     wrappedSymbol: `w${symbol}`.slice(0, 16),
     settlementSymbol,
-    settlementName: boundedDisplayName(row.settlement_asset_display_name || settlementAsset?.display_name, `${settlementSymbol} settlement asset`),
+    settlementName: boundedDisplayName(row.settlement_asset_display_name, settlementAsset?.display_name, `${settlementSymbol} settlement asset`),
     decimals,
     settlementDecimals,
     ethereumChainId,
