@@ -8,6 +8,7 @@ harness joins it by position) and give every validator its own host and ports.
 
 Runs the generator with a built node binary: POSTFIAT_NODE_BIN, or
 ${CARGO_TARGET_DIR:-target}/debug/postfiat-node. Sizes: argv, default 12 25.
+Use --validate-numbers-only to check numeric settings without a node or build.
 
 It also takes one validator through the runbook's own per-validator block, in
 a temp folder: the bundle's state must open on a host that has only that
@@ -543,7 +544,54 @@ def check_init_and_faucet_surface(binary: Path) -> str:
         return str(init_status.get("build_profile") or "")
 
 
+def check_numeric_settings() -> int:
+    bash = shutil.which("bash")
+    check(bash is not None, "bash is required for numeric validation tests")
+    bundle = ROOT / "scripts/testnet-config-bundle"
+    canonical = {"VALIDATORS": "4", "BASE_PORT": "8", "RPC_BASE_PORT": "10"}
+    failed = 0
+    with tempfile.TemporaryDirectory(prefix="pf-bundle-numbers-") as tmp:
+        work = Path(tmp)
+        tools = work / "bin"
+        tools.mkdir()
+        # Satisfy discovery, but fail if the generator invokes any of these tools.
+        stub = tools / "unexpected-tool"
+        stub.write_text('#!/bin/sh\nprintf "unexpected tool execution: %s\\n" "$0" >&2\nexit 99\n')
+        stub.chmod(0o700)
+        for name in ("jq", "sha256sum", "git", "date", "wc", "awk", "cargo"):
+            (tools / name).symlink_to(stub.name)
+        node = work / "missing-postfiat-node"
+        out = work / "bundles"
+        private = work / "private"
+        env = {"PATH": str(tools), "LC_ALL": "C", "POSTFIAT_NODE_BIN": str(node),
+               "OUT_DIR": str(out), "PRIVATE_OUT_DIR": str(private)}
+
+        def expect(label: str, values: dict[str, str], code: int, stderr: str) -> None:
+            nonlocal failed
+            result = subprocess.run([bash, str(bundle)], cwd=work, env=env | values,
+                                    capture_output=True, text=True, timeout=5, check=False)
+            if (result.returncode != code or result.stderr.strip() != stderr or result.stdout
+                    or out.exists() or private.exists()):
+                failed += 1
+                print(f"FAIL: {label}: expected exit {code} with {stderr!r} and no output artifacts; "
+                      f"got exit {result.returncode}: {result.stderr.strip()}", file=sys.stderr)
+                return
+            print(f"ok: {label}: " + (f"exit {code}; {stderr}" if code == 2
+                                      else "passed numeric validation and reached the node check"))
+
+        for name, padded in (("BASE_PORT", "008"), ("RPC_BASE_PORT", "010"), ("VALIDATORS", "004")):
+            diagnostic = f"{name} must be a positive integer in canonical decimal form (no leading zeros)"
+            for value in (padded, "0", "-1", "abc"):
+                expect(f"{name}={value}", canonical | {name: value}, 2, diagnostic)
+        node_diagnostic = f"POSTFIAT_NODE_BIN is not executable: {node}"
+        expect("canonical inputs", canonical, 1, node_diagnostic)
+        expect("default inputs", {}, 1, node_diagnostic)
+    return 1 if failed else 0
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--validate-numbers-only"]:
+        return check_numeric_settings()
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
     binary = Path(os.environ.get("POSTFIAT_NODE_BIN", target / "debug/postfiat-node")).resolve()
     if not os.access(binary, os.X_OK):
