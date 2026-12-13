@@ -1,4 +1,5 @@
 import copy
+import html
 import json
 from pathlib import Path
 import tempfile
@@ -61,6 +62,71 @@ class YoloTargetTest(unittest.TestCase):
             self.assertEqual(main(['html','--receipt',str(root/'receipt.json'),'--output',str(root/'receipt.html')]),0)
             page=(root/'receipt.html').read_text()
             self.assertNotIn('<script>',page);self.assertIn('&lt;script&gt;',page)
+
+    def test_receipt_viewer_handles_optional_sections(self):
+        schema = {'schema': 'postfiat.yolo.target_receipt_query.v1'}
+        unsafe = '<script>alert("receipt")</script>&'
+        finality = {'status': 'unfinalized', 'detail': unsafe}
+        complete = {
+            'chainId': unsafe, 'registrationId': 'example-registration',
+            'receipt': {'inclusion_height': 0, 'transaction_hash': 'example-tx'},
+            'registration': {'operation': {'program_sha256': unsafe, 'sp1_program_vkey': 'example-key'}},
+            'finality': finality,
+        }
+        cases = [
+            ('scalar', {'receipt': 1, 'registration': 'unknown'}, 'Malformed', 'Unavailable', 'Unavailable'),
+            ('absent', {}, 'Absent', 'Unavailable', 'Unavailable'),
+            ('null', {'receipt': None, 'registration': None}, 'Absent', 'Unavailable', 'Unavailable'),
+            ('empty', {'receipt': {}, 'registration': {}}, 'Absent', 'Unavailable', 'Unavailable'),
+            ('empty list', {'receipt': [], 'registration': []}, 'Malformed', 'Unavailable', 'Unavailable'),
+            ('null operation', {'registration': {'operation': None}}, 'Absent', 'Unavailable', 'Unavailable'),
+            ('scalar operation', {'registration': {'operation': 'unknown'}}, 'Absent', 'Unavailable', 'Unavailable'),
+            ('list operation', {'registration': {'operation': [1]}}, 'Absent', 'Unavailable', 'Unavailable'),
+            ('partial', {'receipt': {'inclusion_height': 0, 'transaction_hash': ''},
+                         'registration': {'operation': {'program_sha256': unsafe}}},
+             'Partial', '0', unsafe),
+            ('invalid scalars', {'chainId': [], 'registrationId': {},
+                                 'receipt': {'inclusion_height': False, 'transaction_hash': []},
+                                 'registration': {'operation': {'program_sha256': 1}}},
+             'Partial', 'Unavailable', 'Unavailable'),
+            ('complete', complete, 'Present', '0', unsafe),
+        ]
+        for name, sections, status, height, program in cases:
+            with self.subTest(name=name):
+                value = {**schema, **sections}
+                page = report_html(value)
+                for label, item in {
+                    'Receipt status': status, 'Inclusion height': height, 'Program': program,
+                    'Chain': unsafe if name == 'complete' else 'Unavailable',
+                    'Registration': 'example-registration' if name == 'complete' else 'Unavailable',
+                    'Transaction': 'example-tx' if name == 'complete' else 'Unavailable',
+                    'Verification key': 'example-key' if name == 'complete' else 'Unavailable',
+                }.items():
+                    self.assertIn(f'<th>{label}</th><td>{html.escape(item)}</td>', page)
+                self.assertIn('<h2>Chain finality evidence</h2><pre>'
+                              + html.escape(json.dumps(sections.get('finality'), indent=2)) + '</pre>', page)
+                self.assertIn('<summary>Complete public response</summary><pre>'
+                              + html.escape(json.dumps(value, indent=2)) + '</pre>', page)
+                self.assertNotIn('<script>', page)
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'receipt.json'
+            output = source.with_suffix('.html')
+            args = ['html', '--receipt', str(source), '--output', str(output)]
+            for invalid in (None, [], 'invalid', {'schema': 'unknown'}):
+                with self.subTest(invalid=invalid):
+                    source.write_text(json.dumps(invalid))
+                    with self.assertRaisesRegex(ValueError, 'invalid receipt query schema'):
+                        main(args)
+                    self.assertFalse(output.exists())
+            value = {**schema, 'receipt': [], 'registration': {'operation': None}}
+            source.write_text(json.dumps(value))
+            self.assertEqual(main(args), 0)
+            self.assertEqual(output.read_text(), report_html(value))
+            source.write_text(json.dumps({**schema, **complete}))
+            with self.assertRaises(FileExistsError):
+                main(args)
+            self.assertEqual(output.read_text(), report_html(value))
 
 
 if __name__ == '__main__': unittest.main()

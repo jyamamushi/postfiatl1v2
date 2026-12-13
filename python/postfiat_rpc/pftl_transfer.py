@@ -68,7 +68,8 @@ def default_data_dir() -> Path:
 def split_paths(raw: str | None) -> list[Path]:
     if not raw:
         return []
-    return [Path(part).expanduser() for part in raw.split(",") if part.strip()]
+    parts = (part.strip() for part in raw.split(","))
+    return [Path(part).expanduser() for part in parts if part]
 
 
 def default_validator_data_dirs(data_dir: Path) -> list[Path]:

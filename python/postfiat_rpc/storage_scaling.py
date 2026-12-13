@@ -935,7 +935,8 @@ def _nested_stage_value(
             _fail(f"performance iteration omitted material stage {stage}")
         current = current[component]
     if (
-        not isinstance(current, (int, float))
+        isinstance(current, bool)
+        or not isinstance(current, (int, float))
         or not math.isfinite(float(current))
         or float(current) < 0
     ):

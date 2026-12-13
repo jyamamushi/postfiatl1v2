@@ -138,6 +138,45 @@ class RegistryAndChainStateTest(unittest.TestCase):
         missing = parse_plans_readme("# Plans\n", "README.md")
         self.assertEqual(missing["state"], "UNKNOWN")
 
+    def test_registry_ignores_non_listing_mentions(self) -> None:
+        path = "docs/plans/README.md"
+        active = "active/l1v2-public-testnet-path-milestone.md"
+        completed = "completed/l1v2-public-testnet-path-milestone.md"
+        for name, line in (
+            ("prose", f"See `{active}` for background."),
+            ("linked prose", f"See [the milestone]({active}) for background."),
+            ("plain list mention", f"- See `{active}` for background."),
+            ("wrong target", f"- [{active}](active/another-plan.md)"),
+            ("longer target", f"- [Example](archive/{active})"),
+            ("wrong section", f"- [Example]({completed})"),
+            ("code example", f"```markdown\n- [Example]({active})\n```"),
+        ):
+            with self.subTest(case=name):
+                self.assertEqual(
+                    parse_plans_readme(f"# Plans\n\n## Active\n\n{line}\n", path),
+                    {"state": "UNKNOWN", "file": path, "line": 1},
+                )
+
+        readme = (
+            f"# Plans\n\nSee `{active}` for background.\n\n"
+            f"## Active\n\n- [Testnet path]({active}): current plan\n"
+        )
+        with self.subTest(case="active entry after prose"):
+            self.assertEqual(
+                parse_plans_readme(readme, path),
+                {"state": "LISTED ACTIVE", "file": path, "line": 7},
+            )
+
+        readme = (
+            f"## Active\n- [Not an active entry]({completed})\n\n"
+            f"## Completed\n\n- [Testnet path]({completed})\n"
+        )
+        with self.subTest(case="completed entry after wrong section"):
+            self.assertEqual(
+                parse_plans_readme(readme, path),
+                {"state": "LISTED COMPLETED", "file": path, "line": 6},
+            )
+
     def test_chain_state_head(self) -> None:
         head = (
             "# PostFiat L1 Current State\n\n"

@@ -70,11 +70,10 @@ def stake_summary(parsed_account: Any) -> dict[str, Any]:
     if not parsed_account:
         return summary
     data = parsed_account.get("data", {})
-    parsed = data.get("parsed", {}) if isinstance(data, dict) else {}
-    if parsed.get("type") != "delegated":
-        info = parsed.get("info", {}) if isinstance(parsed, dict) else {}
-    else:
-        info = parsed.get("info", {})
+    parsed = data.get("parsed") if isinstance(data, dict) else None
+    if not isinstance(parsed, dict):
+        return summary
+    info = parsed.get("info")
     stake = (info or {}).get("stake") or {}
     delegation = stake.get("delegation") or {}
     meta = (info or {}).get("meta") or {}

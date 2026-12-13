@@ -428,6 +428,27 @@ class CobaltCliTests(unittest.TestCase):
             )["ok"]
         )
 
+    def test_probe_stage_timing_output_has_stable_order(self) -> None:
+        report = {"node_id": "validator-0", "live_authority": False}
+        timings = [("zeta", 0), ("finalize", 27), ("alpha", 7)]
+        first = {
+            "command": "probe",
+            "ok": True,
+            "report": {**report, "stage_validation_micros": dict(timings)},
+        }
+        second = {
+            **first,
+            "report": {**report, "stage_validation_micros": dict(reversed(timings))},
+        }
+
+        rendered = cobalt.render_human(first)
+
+        self.assertEqual(rendered, cobalt.render_human(second))
+        self.assertIn(
+            "  Stage validation: alpha=7us, finalize=27us, zeta=0us",
+            rendered.splitlines(),
+        )
+
     def test_runtime_snapshot_and_replay_human_output_are_plain_english(self) -> None:
         snapshot = cobalt.runtime_result(
             "snapshot",

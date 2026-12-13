@@ -128,18 +128,25 @@ def percentile(values: list[float], pct: float) -> float | None:
 
 
 def summarize_durations(events: list[dict[str, Any]], category: str) -> dict[str, Any]:
-    selected = [
-        float(event["duration_ms"])
-        for event in events
-        if event.get("category") == category and event.get("ok") is True
-    ]
-    failures = [
-        event for event in events
-        if event.get("category") == category and event.get("ok") is not True
-    ]
+    selected: list[float] = []
+    failure_count = 0
+    for event in events:
+        if event.get("category") != category:
+            continue
+        duration = event.get("duration_ms")
+        if event.get("ok") is True and not isinstance(duration, bool):
+            try:
+                duration_ms = float(duration)
+            except (TypeError, ValueError, OverflowError):
+                pass
+            else:
+                if math.isfinite(duration_ms) and duration_ms >= 0:
+                    selected.append(duration_ms)
+                    continue
+        failure_count += 1
     return {
         "count": len(selected),
-        "failure_count": len(failures),
+        "failure_count": failure_count,
         "p50_ms": percentile(selected, 50),
         "p90_ms": percentile(selected, 90),
         "p95_ms": percentile(selected, 95),

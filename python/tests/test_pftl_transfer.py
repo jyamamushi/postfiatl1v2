@@ -17,6 +17,18 @@ RECIPIENT = "pfb385030ad80e5f7a59ec93b71f11055e9ccb9230"
 RECIPIENT_CHECKSUMMED = "pfb385030Ad80e5F7a59EC93b71f11055E9cCb9230"
 
 
+def test_split_paths_trims_list_delimiter_whitespace(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+
+    assert cli.split_paths(" \tvalidator two  , , ,  ~/validator one \t") == [
+        Path("validator two"),
+        home / "validator one",
+    ]
+
+
 class PftlTransferCliTests(unittest.TestCase):
     def test_transfer_report_preserves_large_atom_amount_as_decimal_string(self) -> None:
         import json
