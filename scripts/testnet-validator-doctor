@@ -219,11 +219,16 @@ def discover_data_dirs(args: argparse.Namespace) -> list[Path]:
                 else:
                     data_dirs.append(root / f"validator-{index}")
         else:
-            discovered = [
-                path
-                for path in root.iterdir()
-                if path.is_dir() and (path.name.startswith("validator-") or path.name.startswith("node"))
-            ]
+            try:
+                discovered = [
+                    path
+                    for path in root.iterdir()
+                    if path.is_dir() and (path.name.startswith("validator-") or path.name.startswith("node"))
+                ]
+            except FileNotFoundError:
+                raise SystemExit(f"--data-root {root}: does not exist") from None
+            except NotADirectoryError:
+                raise SystemExit(f"--data-root {root}: is not a directory") from None
             data_dirs.extend(sorted(discovered, key=natural_key))
     seen: set[Path] = set()
     unique: list[Path] = []
