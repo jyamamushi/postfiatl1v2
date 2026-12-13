@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import pathlib
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+import compare_runs
 
 ROOT = pathlib.Path(__file__).resolve().parent
 CORPUS = ROOT.parent / "validator-identity-packets-20260904"
@@ -82,6 +88,64 @@ class FrozenPacketPackageTests(unittest.TestCase):
         ):
             self.assertEqual(sha((ROOT / "inputs" / name).read_bytes()), manifest[key], name)
 
+
+    def test_comparison_requires_complete_unique_run_slots(self) -> None:
+        names = ("primary-run1", "primary-run2", "replay-run1", "replay-run2")
+        corpus = {"name": "synthetic"}
+        score = dict(validator_id="v0", network="test", packet_sha256="packet",
+                     content_sha256=sha("café".encode()), score=7)
+        row = dict(score, content="café", parsed={"score": 7}, request_sha256="req")
+        complete = (0, 1)
+        cases = {
+            "shared omission": ([(0,)] * 4, [(name, [], [1], []) for name in names]),
+            "missing peer slot": ([complete, (1,), complete, complete], [(names[1], [], [0], [])]),
+            "unsorted duplicates and extras": (
+                [(1, 0, 1, 0), complete, (3, 0, 1, -1), complete],
+                [(names[0], [0, 1], [], []), (names[2], [], [], [-1, 3])],
+            ),
+            "content mismatch": ([complete] * 4, []),
+            "reordered matches": ([(1, 0), complete] * 2, []),
+        }
+        with tempfile.TemporaryDirectory() as tmp, patch.object(compare_runs, "ROOT", pathlib.Path(tmp)):
+            root = pathlib.Path(tmp)
+            outputs = root / "outputs"
+            outputs.mkdir()
+            (root / "manifest.json").write_text(json.dumps(dict(counts={"slots": 2}, identity_corpus=corpus)))
+            scores = outputs / "scores.json"
+            for case, (inventories, errors) in cases.items():
+                for name, slots in zip(names, inventories):
+                    rows = [dict(row, slot=slot, padding=slot == 1) for slot in slots]
+                    if case == "content mismatch" and name == names[-1]:
+                        rows[0]["content"] = "cafe\u0301"
+                    (outputs / f"{name}.json").write_text(json.dumps(dict(results=rows, aggregate_sha256=name)))
+                for previous in (None, b"prior scores\n"):
+                    scores.unlink(missing_ok=True)
+                    if previous is not None:
+                        scores.write_bytes(previous)
+                    with self.subTest(case=case, previous=previous), redirect_stdout(io.StringIO()) as stdout:
+                        if case == "reordered matches":
+                            compare_runs.main()
+                            self.assertEqual(json.loads(stdout.getvalue())["verdict"], "PASS")
+                            continue
+                        with self.assertRaises(SystemExit) as failure:
+                            compare_runs.main()
+                        self.assertEqual(failure.exception.code, 1)
+                        summary = json.loads(stdout.getvalue())
+                        self.assertEqual(summary["verdict"], "FAIL")
+                        self.assertEqual(scores.read_bytes() if scores.exists() else None, previous)
+                        if errors:
+                            keys = ("run", "duplicate_slots", "missing_slots", "unexpected_slots")
+                            self.assertEqual(summary.get("slot_errors"), [dict(zip(keys, error)) for error in errors])
+            report = json.loads((outputs / "comparison.json").read_text())
+            self.assertEqual([(r["slot"], r["against"]) for r in report["comparisons"]],
+                             [(slot, name) for slot in complete for name in names[1:]])
+            for kind in ("scoring", "padding"):
+                self.assertEqual(report[f"{kind}_comparison_count"], 3)
+                self.assertEqual(report[f"{kind}_byte_identical_count"], 3)
+            self.assertEqual(json.loads(scores.read_text()), {
+                "source_run": names[0], "source_aggregate_sha256": names[0],
+                "identity_corpus": corpus, "shadow_only": True, "scores": [score],
+            })
 
 if __name__ == "__main__":
     unittest.main()
