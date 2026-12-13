@@ -43,6 +43,25 @@ test('extension JSON and quote matching stay exact above Number.MAX_SAFE_INTEGER
   assert.match(wasmJson, /"sender_balance":100000000000000000/);
 });
 
+test('sparse RPC JSON arrays preserve positions', async (t) => {
+  const cases = [
+    ['empty array', [], '[]'],
+    ['single hole', new Array(1), '[null]'],
+    ['leading hole', [, 9007199254740993n], '[null,9007199254740993]'],
+    ['middle hole', [1n, , 2n], '[1,null,2]'],
+    ['trailing hole', [1n, ,], '[1,null]'],
+    ['dense array', [9007199254740993n, 'rpc', null, undefined, () => {}, Symbol('rpc')],
+      '[9007199254740993,"rpc",null,null,null,null]'],
+  ];
+  for (const [name, input, expected] of cases) {
+    await t.test(name, () => {
+      const serialized = stringifyRpcJson(input);
+      assert.equal(serialized, expected);
+      assert.equal(JSON.parse(serialized).length, input.length);
+    });
+  }
+});
+
 test('extension popup formats balances and send quotes via BigInt unit helpers', () => {
   const popup = readFileSync(new URL('../popup/popup.js', import.meta.url), 'utf8');
   assert.match(popup, /from '\.\.\/lib\/units\.js'/);
