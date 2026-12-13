@@ -78,6 +78,9 @@ def main() -> None:
     entries = document.get("required_adapters")
     if not isinstance(entries, list):
         fail("required_adapters must be a list")
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            fail(f"required_adapters[{index}] must be an object")
     by_id = {entry.get("id"): entry for entry in entries}
     if set(by_id) != REQUIRED or len(entries) != len(REQUIRED):
         fail("required adapter set must be exact and duplicate-free")
