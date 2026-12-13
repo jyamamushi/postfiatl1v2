@@ -122,6 +122,9 @@ def unresolved_inputs(value: Any, prefix: str = "") -> list[str]:
     if isinstance(value, dict):
         return [field for key, item in value.items()
                 for field in unresolved_inputs(item, f"{prefix}.{key}" if prefix else key)]
+    if isinstance(value, list):
+        return [field for index, item in enumerate(value)
+                for field in unresolved_inputs(item, f"{prefix}[{index}]")]
     return [prefix] if value is None and prefix != "manifest.utc_end" else []
 
 

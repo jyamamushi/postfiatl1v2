@@ -204,6 +204,22 @@ def test_failed_command_retains_attempt_and_stops(tmp_path, monkeypatch):
     assert (Path(config["paths"]["work_dir"]) / "attempts/arc-deposit.json").is_file()
 
 
+def test_unresolved_inputs_reports_nested_array_nulls():
+    config = {
+        "manifest": {"utc_end": None, "records": [{"utc_end": None}]},
+        "inputs": [{"z_path": None, "a_path": None}, None, ["ready", None], []],
+        "empty": [],
+    }
+
+    assert compose.unresolved_inputs(config) == [
+        "manifest.records[0].utc_end",
+        "inputs[0].z_path",
+        "inputs[0].a_path",
+        "inputs[1]",
+        "inputs[2][1]",
+    ]
+
+
 @pytest.mark.parametrize("cycle", [0, 1])
 def test_dry_run_unresolved_inputs_and_live_rejection(tmp_path, capsys, monkeypatch, cycle):
     config = inputs(tmp_path)
