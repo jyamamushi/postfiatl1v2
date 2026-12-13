@@ -26,8 +26,9 @@ def render(records):
         else:
             result = item["result"]
         height = item["height"] if item["height"] is not None else "n/a"
+        result_cell = result.replace("|", r"\|")
         rows.append(f"| [{item['component']}]({item['evidence']}) | {item['chain']} / {height} | "
-                    f"{item['observed_at']} | {result} |")
+                    f"{item['observed_at']} | {result_cell} |")
     return "\n\n" + "\n".join(rows) + "\n\n"
 
 

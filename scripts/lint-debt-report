@@ -45,9 +45,16 @@ def split_prod_lines(rel: Path, lines: list[str]) -> list[str]:
     if is_test_path(rel):
         return []
     prod: list[str] = []
-    for idx, line in enumerate(lines):
+    indexed_lines = enumerate(lines)
+    for idx, line in indexed_lines:
         if CFG_TEST_RE.match(line):
-            # Look ahead briefly for `mod tests` or `include!`.
+            if idx + 1 < len(lines) and re.fullmatch(
+                r"\s*mod\s+\w*test\w*\s*;\s*(?://.*)?", lines[idx + 1]
+            ):
+                # An external module has no body here; skip its declaration and resume.
+                next(indexed_lines)
+                continue
+            # Look ahead briefly for an inline test module or `include!`.
             window = "\n".join(lines[idx : idx + 4])
             if re.search(r"\bmod\s+\w*test|\binclude!\s*\(", window):
                 break

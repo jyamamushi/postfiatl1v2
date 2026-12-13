@@ -26,6 +26,23 @@ fn sign_request(key: &SignatureKeyPair, request: &Value) -> Result<String> {
 }
 
 #[test]
+fn read_public_reports_validator_action_json_location() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("validator-action.json");
+    let path = file.to_str().expect("UTF-8 test path");
+    fs::write(&file, "{\n  \"enabled\": true,\n  ]\n}\n")?;
+
+    let error = read_public::<Value>(path).unwrap_err().to_string();
+    assert!(error.contains("validator action JSON"), "{error}");
+    assert!(error.contains(path), "{error}");
+    assert!(error.contains("line 3 column 3"), "{error}");
+
+    fs::write(&file, r#"{"enabled":true}"#)?;
+    assert_eq!(read_public::<Value>(path)?, json!({"enabled": true}));
+    Ok(())
+}
+
+#[test]
 fn public_action_commands_assemble_signed_changes_and_batch() -> Result<()> {
     let mut genesis = Genesis::new_with_validator_count("validator-action-test", 4);
     genesis.root_account_hash = Some(ChainHash::Sha3_384);

@@ -489,6 +489,17 @@ mod owned_objects {
     }
 
     #[test]
+    fn accepts_empty_owned_objects_response_for_asset_filter() {
+        let report = with(filtered_fixture(), "/objects", json!([]));
+        let report = with(report, "/object_count", json!(0));
+        let report = with(report, "/total_value", json!(0));
+        let request = request_for("owned-objects-1", owner(), Some("USDX"), None);
+
+        bind(&report, &request)
+            .expect("an empty asset-filtered inventory is a successful response");
+    }
+
+    #[test]
     fn rejects_same_id_report_for_another_owner() {
         // Valid, internally consistent report for owner A; request selects owner B.
         let request_b = request_for("owned-objects-1", "cd".repeat(1952), None, None);

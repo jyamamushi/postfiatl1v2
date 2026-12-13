@@ -28,6 +28,43 @@ def write_fixture(root: Path, readme: str) -> None:
     (root / "docs" / "target.md").write_text("# Existing anchor\n", encoding="utf-8")
 
 
+def test_directory_index_anchors() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        outside = Path(temporary)
+        root = outside / "repo"
+        root.mkdir()
+        write_fixture(
+            root,
+            "[valid](docs/guide/#existing-anchor)\n"
+            "[anchorless](docs/guide)\n",
+        )
+        guide = root / "docs" / "guide"
+        guide.mkdir()
+        index = guide / "index.md"
+        index.write_text("# Existing anchor\n", encoding="utf-8")
+        result = run(root)
+        if result.returncode != 0:
+            raise SystemExit(f"valid and anchorless directory links did not pass: {result.stdout}{result.stderr}")
+
+        readme = root / "README.md"
+        readme.write_text("[missing](docs/guide#not-there)\n", encoding="utf-8")
+        result = run(root)
+        if result.returncode != 1 or "missing anchor: docs/guide#not-there" not in result.stdout:
+            raise SystemExit(f"missing directory anchor did not fail (exit={result.returncode}): {result.stdout}{result.stderr}")
+
+        # A heading outside the repository must not satisfy the directory link.
+        outside_index = outside / "index.md"
+        outside_index.write_text("# Existing anchor\n", encoding="utf-8")
+        index.unlink()
+        index.symlink_to(outside_index)
+        readme.write_text("[escape](docs/guide/#existing-anchor)\n", encoding="utf-8")
+        result = run(root)
+        if result.returncode != 1 or "target escapes repository: docs/guide/#existing-anchor" not in result.stdout:
+            raise SystemExit(f"escaping directory index did not fail: {result.stdout}{result.stderr}")
+
+    print("directory index anchors: valid and anchorless links pass; missing and escaping anchors rejected")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
@@ -53,6 +90,7 @@ def main() -> int:
         if result.returncode == 0 or "missing anchor" not in result.stdout:
             raise SystemExit("missing-anchor fixture did not fail closed")
 
+    test_directory_index_anchors()
     print("public documentation link regression passed")
     return 0
 

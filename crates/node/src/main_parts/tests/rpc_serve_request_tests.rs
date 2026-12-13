@@ -90,6 +90,44 @@ mod rpc_serve_request_tests {
     }
 
     #[test]
+    fn rpc_response_frame_diagnostic_includes_newline() {
+        let response = RpcResponse {
+            version: postfiat_rpc_sdk::RPC_VERSION.to_string(),
+            id: "frame-boundary".to_string(),
+            ok: true,
+            result: Some(serde_json::json!({"data": "x".repeat(256)})),
+            error: None,
+            events: Vec::new(),
+        };
+        let mut frame = serde_json::to_vec(&response).expect("serialize original response");
+        let limit = frame.len() as u64;
+        frame.push(b'\n');
+        let size = frame.len();
+
+        let mut wire = Vec::new();
+        let (_, written) = write_rpc_serve_response(&mut wire, response.clone(), size as u64);
+        assert!(written);
+        assert_eq!(wire, frame, "the complete frame fits at its exact length");
+
+        wire.clear();
+        let (_, written) = write_rpc_serve_response(&mut wire, response, limit);
+        assert!(written);
+        assert_eq!(wire.last(), Some(&b'\n'));
+        let reply: RpcResponse =
+            serde_json::from_slice(&wire).expect("parse oversized-reply error");
+        assert_eq!(reply.id, "frame-boundary");
+        let error = reply.error.expect("oversized-reply error");
+        assert_eq!(error.code, "rpc_response_too_large");
+        assert_eq!(
+            error.message,
+            format!(
+                "rpc response of {size} bytes exceeds the {limit}-byte frame limit; \
+                 request less data"
+            ),
+        );
+    }
+
+    #[test]
     fn private_action_submit_caps_the_entire_json_request_before_params_decoding() {
         let frame = r#"{"params":{"unused":"x"},"method":"private_action_submi\u0074"}"#;
         let at = frame.to_string()

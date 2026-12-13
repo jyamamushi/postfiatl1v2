@@ -17,9 +17,10 @@ if [[ ! ${JOB_STARTED_AT:-} =~ ^[0-9]+$ ]]; then
   exit 0
 fi
 
-minutes=$((($(date +%s) - JOB_STARTED_AT) / 60))
+elapsed_seconds=$(($(date +%s) - JOB_STARTED_AT))
+minutes=$((elapsed_seconds / 60))
 echo "$job took $minutes minutes of $limit"
-if ((minutes > warn)); then
+if ((elapsed_seconds > warn * 60)); then
   echo "::warning title=Test job close to its limit::$job took $minutes minutes of $limit"
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     echo "Warning: \`$job\` took $minutes minutes of its $limit-minute limit (warning above $warn)." \

@@ -34,7 +34,13 @@ fn read_public<T: serde::de::DeserializeOwned>(path: &str) -> Result<T> {
     if file.metadata()?.len() > 16 * 1024 * 1024 {
         return Err("validator action exceeds the input limit".into());
     }
-    Ok(serde_json::from_reader(file)?)
+    serde_json::from_reader(file).map_err(|error| {
+        if error.is_io() {
+            error.into()
+        } else {
+            format!("invalid validator action JSON in {path}: {error}").into()
+        }
+    })
 }
 
 fn run(args: &[String]) -> Result<Value> {

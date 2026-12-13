@@ -3,16 +3,75 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
+import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
+from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
+def test_source_specific_checksums() -> int:
+    sources = [f"registry+https://{name}.example.invalid/index" for name in ("a", "b")]
+    checksums = ["a" * 64, "b" * 64]
+    registry_ids = [f"{source}#shared@1.2.3" for source in sources]
+    with tempfile.TemporaryDirectory(prefix="postfiat-sbom-checksums-") as raw:
+        root = pathlib.Path(raw)
+        generator = root / "scripts/generate-cargo-sbom"
+        generator.parent.mkdir()
+        shutil.copy2(ROOT / "scripts/generate-cargo-sbom", generator)
+        entry = '[[package]]\nname = "shared"\nversion = "1.2.3"\n'
+        (root / "Cargo.lock").write_text("version = 4\n\n" + entry + "\n" + "\n".join(
+            entry + f'source = "{source}"\nchecksum = "{checksum}"\n'
+            for source, checksum in zip(sources, checksums)
+        ))
+        local_id = f"path+{(root / 'workspace').as_uri()}#shared@1.2.3"
+        local_ref = "path:./workspace#shared@1.2.3"
+        packages = [
+            {"id": package_id, "name": "shared", "version": "1.2.3", "source": source,
+             "manifest_path": str(root / "workspace/Cargo.toml")}
+            for package_id, source in zip([local_id, *registry_ids], [None, *sources])
+        ]
+        metadata = {
+            "packages": list(reversed(packages)),
+            "resolve": {"nodes": [{"id": local_id, "deps": [
+                {"pkg": registry_ids[1]}, {"pkg": registry_ids[0]},
+            ]}]},
+        }
+        output = root / "sbom.json"
+        with (
+            patch.object(subprocess, "check_output", return_value=json.dumps(metadata)),
+            patch.object(sys, "argv", [str(generator), str(output)]),
+        ):
+            generate = runpy.run_path(str(generator))["main"]
+            if generate() != 0:
+                raise RuntimeError("SBOM generation failed")
+        bom = json.loads(output.read_text())
+
+    components = bom["components"]
+    assert [component["bom-ref"] for component in components] == [local_ref, *registry_ids]
+    actual = [component.get("hashes") for component in components[1:]]
+    expected = [[{"alg": "SHA-256", "content": checksum}] for checksum in checksums]
+    assert actual == expected, f"expected distinct registry checksums (A, B), got {actual}"
+    assert "hashes" not in components[0], "checksum-less local package inherited a hash"
+    assert bom["dependencies"] == [
+        {"ref": local_ref, "dependsOn": registry_ids},
+        *({"ref": ref, "dependsOn": []} for ref in registry_ids),
+    ]
+    assert (bom["bomFormat"], bom["specVersion"], bom["version"]) == ("CycloneDX", "1.5", 1)
+    print("source_specific_checksums=ok: registry checksums (A, B), no local hash, dependency refs resolve")
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--source-specific-checksums"]:
+        return test_source_specific_checksums()
+
     with tempfile.TemporaryDirectory(prefix="postfiat-sbom-portability-") as raw:
         temporary = pathlib.Path(raw)
         checkout = temporary / "checkout"
