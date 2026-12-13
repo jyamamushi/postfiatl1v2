@@ -1,10 +1,8 @@
-"""Unit tests for the Python-coverage detector of scripts/testnet-rpc-method-inventory.
+"""Offline tests for RPC inventory extraction and exchange guide rendering.
 
-The freshness test checks the committed artifacts against the generator; this
-file checks the generator's own extractor against known wrapper shapes, so a
-wrapper style the detector does not recognise fails here instead of silently
-reporting python_client=false in the launch-surface map (or, worse, a literal
-that is not a method name becoming a phantom inventory row).
+These tests cover Python wrapper shapes that affect the reported client surface
+and check the exchange guide table against the current inventory and synthetic
+variations.
 """
 
 from __future__ import annotations
@@ -16,6 +14,8 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 GENERATOR = REPO / "scripts" / "testnet-rpc-method-inventory"
@@ -188,6 +188,49 @@ class PythonClientDetectionTests(unittest.TestCase):
         proven = self.generator.python_client_forwarding_helpers(ast.parse(source))
         self.assertIn("_call", proven)
         self.assertNotIn("__init__", proven)
+
+
+@pytest.mark.parametrize("case", ["sparse", "mixed", "current"])
+def test_exchange_guide_handles_sparse_and_mixed_families(case, monkeypatch):
+    generator = _load_generator()
+    monkeypatch.setattr(generator, "git_metadata", lambda: {})
+    inventory = generator.build_inventory()
+    guide = (REPO / "docs/integrate/exchange-guide.md").read_bytes()
+    expected = guide.split(b"<!-- rpc-family-table -->\n")[1].split(b"<!-- /rpc-family-table -->")[0]
+
+    if case == "sparse":
+        inventory["methods"] = [
+            item for item in inventory["methods"] if not item["requires_finality_submit_switch"]
+        ]
+        row = next(line for line in expected.splitlines() if line.startswith(b"| Finality submission and voting |"))
+        expected = expected.replace(row, b"| Finality submission and voting | Not present | - | - | - |")
+    elif case == "mixed":
+        inventory["methods"] = [
+            item for item in inventory["methods"]
+            if item["posture"] != "controlled_write_gated" or item["requires_finality_submit_switch"]
+        ]
+        inventory["methods"].extend(
+            {
+                "method": method,
+                "posture": "controlled_write_gated",
+                "requires_finality_submit_switch": False,
+                "remote_rpc_implemented": remote,
+                "remote_enabled_by_default": enabled,
+            }
+            for method, remote, enabled in [
+                ("enabled", True, True), ("z_gated", True, False),
+                ("local", False, False), ("a_gated", True, False),
+            ]
+        )
+        row = next(line for line in expected.splitlines() if line.startswith(b"| Mempool submission |"))
+        suffix = b" | Signed transaction or protocol payload | Submit to the mempool |"
+        expected = expected.replace(row, b"\n".join([
+            b"| Mempool submission<br>`local` | Local CLI | Local only" + suffix,
+            b"| Mempool submission<br>`z_gated`, `a_gated` | RPC TCP | Disabled (`--allow-mempool-submit`)" + suffix,
+            b"| Mempool submission<br>`enabled` | RPC TCP | Enabled (`--allow-mempool-submit`)" + suffix,
+        ]))
+
+    assert generator.exchange_guide_table(inventory).encode() == expected
 
 
 if __name__ == "__main__":
