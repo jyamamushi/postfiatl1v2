@@ -98,6 +98,13 @@ def verify(repository: Path) -> tuple[int, list[str]]:
                 failures.append(f"{source.relative_to(repository)}: target escapes repository: {reference}")
                 continue
             fragment = unquote(parsed.fragment)
+            if fragment and resolved_target.is_dir():
+                index = resolved_target / "index.md"
+                if index.is_file():
+                    resolved_target = index.resolve()
+                    if not resolved_target.is_relative_to(repository):
+                        failures.append(f"{source.relative_to(repository)}: target escapes repository: {reference}")
+                        continue
             if (
                 fragment
                 and resolved_target.is_file()
