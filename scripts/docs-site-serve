@@ -7,11 +7,21 @@ PORT="8088"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --host)
-      HOST="${2:?missing --host value}"
+      if [[ -z "${2:-}" || "$2" == -* ]]; then
+        printf '%s\n' 'missing --host value' \
+          'usage: scripts/docs-site-serve [--host HOST] [--port PORT]' >&2
+        exit 2
+      fi
+      HOST="$2"
       shift 2
       ;;
     --port)
-      PORT="${2:?missing --port value}"
+      if [[ -z "${2:-}" || "$2" == -* ]]; then
+        printf '%s\n' 'missing --port value' \
+          'usage: scripts/docs-site-serve [--host HOST] [--port PORT]' >&2
+        exit 2
+      fi
+      PORT="$2"
       shift 2
       ;;
     *)
