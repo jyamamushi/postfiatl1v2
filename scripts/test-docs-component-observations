@@ -1,13 +1,29 @@
 #!/usr/bin/env python3
-"""Regress evidence independence and the privacy example published alongside it."""
+"""Regress observation rendering, evidence independence, and the privacy example."""
 import copy
 import json
+import re
 import runpy
+import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 render = runpy.run_path(str(root / "scripts/docs-component-observations"))["render"]
 original = json.loads((root / "docs/status/component-observations.json").read_text())
+
+with_pipe = copy.deepcopy(original)
+with_pipe["fleet"]["result"] = "Ready | degraded"
+header, divider, fleet, authority_row, identity_row = render(with_pipe).strip().splitlines()
+plain_header, plain_divider, plain_fleet, plain_authority, plain_identity = render(original).strip().splitlines()
+cells = re.split(r"(?<!\\)\|", fleet)[1:-1]
+assert len(cells) == 4, f"expected four cells, got {len(cells)}: {fleet}"
+assert cells[:3] == plain_fleet.split("|")[1:4], fleet
+assert cells[3].strip() == r"Ready \| degraded", cells[3]
+assert (header, divider, authority_row, identity_row) == (plain_header, plain_divider, plain_authority, plain_identity)
+print("PASS: four cells, full escaped result, unchanged evidence, authority and identity rows")
+if sys.argv[1:] == ["--literal-pipe"]:
+    raise SystemExit(0)
+
 changed = copy.deepcopy(original)
 changed["fleet"].update(height=2_000_000, observed_at="future")
 authority = lambda records: next(row for row in render(records).splitlines() if "Validator-trust authority" in row)
