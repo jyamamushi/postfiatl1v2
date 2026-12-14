@@ -1,11 +1,16 @@
+import json
 import runpy
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CHECKER = runpy.run_path(str(ROOT / "scripts/check-a666-public-adapter-readiness"))
+SCRIPT = ROOT / "scripts/check-a666-public-adapter-readiness"
+CHECKER = runpy.run_path(str(SCRIPT))
 validate_deprecation_state = CHECKER["validate_deprecation_state"]
 validate_public_implementation = CHECKER["validate_public_implementation"]
 
@@ -66,3 +71,70 @@ def test_missing_public_implementation_path_is_rejected() -> None:
             "test-adapter",
             "scripts/check-a666-public-adapter-readiness; missing-public-adapter.rs",
         )
+
+
+@pytest.fixture
+def readiness_document() -> dict:
+    return json.loads(CHECKER["READINESS"].read_text(encoding="utf-8"))
+
+
+def run_readiness(tmp_path: Path, document: dict) -> subprocess.CompletedProcess[str]:
+    for source in (SCRIPT, CHECKER["PLAN"]):
+        target = tmp_path / source.relative_to(ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    readiness = tmp_path / CHECKER["READINESS"].relative_to(ROOT)
+    readiness.parent.mkdir(parents=True)
+    readiness.write_text(json.dumps(document), encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, tmp_path / SCRIPT.relative_to(ROOT)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("row", [None, "not-an-object"], ids=["null", "scalar"])
+def test_malformed_readiness_adapter_row_has_cli_diagnostic(
+    tmp_path: Path, readiness_document: dict, row: object
+) -> None:
+    readiness_document["required_adapters"][1] = row
+
+    result = run_readiness(tmp_path, readiness_document)
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == (
+        "a666 public-adapter readiness: required_adapters[1] must be an object\n"
+    )
+
+
+@pytest.mark.parametrize("case", ["valid", "missing", "duplicate", "qualification"])
+def test_object_readiness_adapter_rows_keep_existing_checks(
+    tmp_path: Path, readiness_document: dict, case: str
+) -> None:
+    rows = readiness_document["required_adapters"]
+    if case == "missing":
+        rows.pop()
+    elif case == "duplicate":
+        rows[1] = rows[0]
+    elif case == "qualification":
+        rows[0]["production_qualified"] = True
+
+    result = run_readiness(tmp_path, readiness_document)
+
+    if case == "valid":
+        assert result.returncode == 0
+        assert result.stdout == (
+            "a666_public_adapter_readiness=ok qualified=0/6 stakehub_deprecated=false\n"
+        )
+        assert result.stderr == ""
+    else:
+        diagnostic = (
+            f"{rows[0]['id']}: qualified status/boolean mismatch"
+            if case == "qualification"
+            else "required adapter set must be exact and duplicate-free"
+        )
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert result.stderr == f"a666 public-adapter readiness: {diagnostic}\n"

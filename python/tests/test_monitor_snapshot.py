@@ -95,6 +95,43 @@ class MonitorSnapshotTest(unittest.TestCase):
             self.args(**args),
         )
 
+    def test_account_history_summary_rejects_wrong_report_shapes(self) -> None:
+        summarize = self.module["account_tx_history_summary"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "history.json"
+            self.assertIs(summarize(path)["report_exists"], False)
+
+            for report, reason in (
+                (["fixture-value"], "history report must be an object"),
+                ({"passed": True, "endpoints": None}, "history report endpoints must be a list"),
+                ({"passed": True, "endpoints": {"fixture-key": 1}}, "history report endpoints must be a list"),
+            ):
+                with self.subTest(report=report):
+                    path.write_text(json.dumps(report), encoding="utf-8")
+                    summary = summarize(path)
+                    self.assertIs(summary["passed"], False)
+                    self.assertIs(summary["report_exists"], True)
+                    self.assertEqual(summary["endpoints"], [])
+                    self.assertEqual(summary["parse_error"], reason)
+
+            path.write_text('{"passed": true, "endpoints": [{"status": {"block_height": 42}}]}', encoding="utf-8")
+            summary = summarize(path)
+            self.assertIs(summary["passed"], True)
+            self.assertEqual(summary["endpoints"][0]["height"], 42)
+
+            path.write_text('{"passed": true}', encoding="utf-8")
+            summary = summarize(path)
+            self.assertIs(summary["passed"], True)
+            self.assertEqual(summary["endpoints"], [])
+            self.assertNotIn("parse_error", summary)
+
+            path.write_text("{", encoding="utf-8")
+            summary = summarize(path)
+            self.assertIs(summary["passed"], False)
+            self.assertIs(summary["report_exists"], True)
+            self.assertEqual(summary["endpoints"], [])
+            self.assertTrue(summary["parse_error"])
+
     def test_operational_thresholds_fail_closed(self) -> None:
         self.assertEqual(self.checks(self.monitor())["status"], "ok")
         self.assertIn(

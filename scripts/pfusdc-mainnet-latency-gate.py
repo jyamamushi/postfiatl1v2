@@ -155,10 +155,22 @@ def write_report(report: dict[str, Any], output: Path | None) -> None:
     if output is None:
         sys.stdout.write(rendered)
         return
+    from tempfile import NamedTemporaryFile
+
     output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = output.with_suffix(output.suffix + ".tmp")
-    temporary.write_text(rendered, encoding="utf-8")
-    temporary.replace(output)
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", dir=output.parent,
+            suffix=".tmp", delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(rendered)
+        temporary.replace(output)
+    except BaseException:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        raise
 
 
 def parse_args() -> argparse.Namespace:
@@ -218,7 +230,10 @@ def main() -> int:
                 )
             )
             report = measure_report(summary, deposit_time, withdrawal_time)
-        write_report(report, args.output)
+        try:
+            write_report(report, args.output)
+        except OSError as error:
+            raise GateError(str(error)) from error
         return 0 if report["verdict"] == "PASS" else 1
     except GateError as error:
         print(f"pfUSDC mainnet latency gate failed closed: {error}", file=sys.stderr)

@@ -629,6 +629,17 @@ class ChainWatchTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     chain_watch.parse_rpc_endpoints(bad)
 
+    def test_parse_rpc_endpoints_rejects_duplicate_labels(self):
+        for raw, label in (
+            ("val0=127.0.0.1:27650, val0=127.0.0.1:27651", "val0"),
+            ("val0=127.0.0.1:27650,  val0  =127.0.0.1:27651", "val0"),
+            ("127.0.0.1:27650, 127.0.0.1:27650=127.0.0.1:27651", "127.0.0.1:27650"),
+        ):
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError) as raised:
+                    chain_watch.parse_rpc_endpoints(raw)
+                self.assertEqual(str(raised.exception), f"duplicate endpoint label {label!r}")
+
     def test_15_malformed_rpc_responses_and_monotonic_deadline(self):
         bad_payloads = [
             json.dumps({"result": {"block_height": "10", "block_tip_hash": "tip"}}) + "\n",

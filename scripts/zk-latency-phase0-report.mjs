@@ -28,12 +28,19 @@ function parseArgs(argv) {
   let label = 'local';
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--input') {
-      inputs.push(argv[++i]);
-    } else if (arg === '--out') {
-      out = argv[++i];
-    } else if (arg === '--label') {
-      label = argv[++i];
+    if (arg === '--input' || arg === '--out' || arg === '--label') {
+      const value = argv[++i];
+      if (value === undefined) {
+        console.error(`missing value for ${arg}`);
+        process.exit(1);
+      }
+      if (arg === '--input') {
+        inputs.push(value);
+      } else if (arg === '--out') {
+        out = value;
+      } else {
+        label = value;
+      }
     } else if (arg === '--help' || arg === '-h') {
       console.log(usage());
       process.exit(0);

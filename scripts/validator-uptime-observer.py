@@ -697,16 +697,38 @@ def parse_now(raw: str | None) -> dt.datetime:
     return now.replace(microsecond=0)
 
 
+def load_activation_file(path: Path) -> dict[str, str]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ObserverError(f"--activation-file: cannot read file: {exc.strerror or type(exc).__name__}") from None
+    except UnicodeDecodeError as exc:
+        raise ObserverError(f"--activation-file: invalid UTF-8 at byte {exc.start}") from None
+    try:
+        activation = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ObserverError(f"--activation-file: invalid JSON at line {exc.lineno}, column {exc.colno}") from None
+    except (ValueError, RecursionError):
+        raise ObserverError("--activation-file: invalid JSON") from None
+    if not isinstance(activation, dict):
+        raise ObserverError("--activation-file: expected a JSON object mapping validator ids to dates")
+    for validator_id, date in activation.items():
+        field = f"--activation-file: date for {validator_id!r:.80}"
+        if not isinstance(date, str):
+            raise ObserverError(f"{field} must be a YYYY-MM-DD string")
+        try:
+            contract.parse_date(date)
+        except ValueError:
+            raise ObserverError(f"{field} must be a valid YYYY-MM-DD date (1970 to 9999)") from None
+    return activation
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     state_file, output = Path(args.state_file), Path(args.output)
     for path in (state_file, output):
         refuse_validator_data_dir(path.parent)
     now = parse_now(args.now)
-    activation = None
-    if args.activation_file:
-        activation = json.loads(Path(args.activation_file).read_text(encoding="utf-8"))
-        if not isinstance(activation, dict) or not all(isinstance(v, str) for v in activation.values()):
-            raise ObserverError("--activation-file is a JSON object of validator id to YYYY-MM-DD")
+    activation = load_activation_file(Path(args.activation_file)) if args.activation_file is not None else None
     state = poll(load_state(state_file), [Source(spec) for spec in args.source], args.network, now, activation)
     rows = build_rows(state, now)
     if rows:
