@@ -56,7 +56,13 @@ def title_of(path: Path, slug: str) -> str:
 
 
 def table_cell(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("|", "\\|")
+    text = text.replace("\\", "\\\\").replace("|", "\\|")
+    # Match whole backtick runs so brackets in code spans stay literal.
+    return re.sub(
+        r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(\[|\])",
+        lambda match: "\\" + match[2] if match[2] else match[0],
+        text,
+    )
 
 
 def render(handoffs_dir: Path) -> str:
