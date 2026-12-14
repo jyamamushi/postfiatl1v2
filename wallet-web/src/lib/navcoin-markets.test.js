@@ -8,6 +8,7 @@ import {
   navcoinMarketByKey,
   navcoinMarketForAsset,
   navcoinMarketForSettlementAsset,
+  navcoinMarketFromRoute,
   navcoinMarketsFromRoutes,
   navcoinRouteAuthorityNotice,
   loadNavcoinMarkets,
@@ -33,6 +34,28 @@ const route = {
   handoff_controller: `0x${'55'.repeat(20)}`,
   ethereum_chain_id: 1,
 };
+
+test('blank registry display names use verified metadata', () => {
+  const metadata = [
+    { asset_id: route.native_nav_asset_id, display_name: ' Verified NAVCoin ' },
+    { asset_id: route.settlement_asset_id, display_name: ' Verified settlement ' },
+  ];
+  const blankRoute = label => ({
+    ...route,
+    native_nav_asset_display_name: label,
+    settlement_asset_display_name: label,
+  });
+  const names = ({ name, settlementName }) => [name, settlementName];
+
+  for (const label of ['', ' \t ']) {
+    assert.deepEqual(names(navcoinMarketFromRoute(blankRoute(label), metadata)),
+      ['Verified NAVCoin', 'Verified settlement'], `registry label ${JSON.stringify(label)}`);
+  }
+  assert.deepEqual(names(navcoinMarketFromRoute(route, metadata)),
+    [route.native_nav_asset_display_name, route.settlement_asset_display_name]);
+  assert.deepEqual(names(navcoinMarketFromRoute(blankRoute(' \t '))),
+    ['qNAV NAVCoin', 'qUSD settlement asset']);
+});
 
 test('route authority freshness is read from the registry row', () => {
   const marketFor = row => navcoinMarketsFromRoutes({

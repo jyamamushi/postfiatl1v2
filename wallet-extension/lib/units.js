@@ -114,10 +114,14 @@ export function stringifyRpcJson(value) {
   if (typeof value.toJSON === 'function') {
     return stringifyRpcJson(value.toJSON());
   }
-  if (Array.isArray(value)) {
-    return `[${value.map(item => (item === undefined || typeof item === 'function' || typeof item === 'symbol' ? 'null' : stringifyRpcJson(item))).join(',')}]`;
-  }
   const parts = [];
+  if (Array.isArray(value)) {
+    for (let i = 0, length = value.length; i < length; i += 1) {
+      const item = value[i];
+      parts.push(item === undefined || typeof item === 'function' || typeof item === 'symbol' ? 'null' : stringifyRpcJson(item));
+    }
+    return `[${parts.join(',')}]`;
+  }
   for (const [key, entry] of Object.entries(value)) {
     if (entry === undefined || typeof entry === 'function' || typeof entry === 'symbol') {
       continue;

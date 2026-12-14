@@ -124,7 +124,8 @@ function showToast(msg) {
 
 export function truncateMiddle(str, len = 12) {
   if (str.length <= len * 2) return str;
-  return str.slice(0, len) + '...' + str.slice(-len);
+  const shortened = str.slice(0, len) + '...' + str.slice(-len);
+  return shortened.length < str.length ? shortened : str;
 }
 
 export function shortenAssetId(assetId) {
