@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -93,6 +94,16 @@ class PftTokenUiHandler(BaseHTTPRequestHandler):
 
 
 def build_parser() -> argparse.ArgumentParser:
+    def positive_timeout(value: str) -> float:
+        message = "must be a finite positive number"
+        try:
+            timeout = float(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(message) from None
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise argparse.ArgumentTypeError(message)
+        return timeout
+
     parser = argparse.ArgumentParser(
         prog="python -m postfiat_rpc.pft_token_ui",
         description="Serve a read-only page with the ERC-20 PFT token's state on Base.",
@@ -102,7 +113,10 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--record", metavar="PATH", help="a deployment.json record: token, treasury and chain id")
     source.add_argument("--token", metavar="ADDRESS", help="the token address on Base or Base Sepolia")
     parser.add_argument("--treasury", metavar="ADDRESS", help="the treasury address (default from the record)")
-    parser.add_argument("--timeout", type=float, default=pft_token.TIMEOUT_SECONDS)
+    parser.add_argument(
+        "--timeout", type=positive_timeout, default=pft_token.TIMEOUT_SECONDS,
+        help="seconds per RPC request (finite and positive)",
+    )
     parser.add_argument("--port", type=int, default=8766, help="port on 127.0.0.1 (0 picks a free one)")
     return parser
 
