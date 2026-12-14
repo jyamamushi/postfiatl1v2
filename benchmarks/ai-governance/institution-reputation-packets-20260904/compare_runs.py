@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+from collections import Counter
 from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -25,6 +26,23 @@ def main() -> None:
         name: json.loads((ROOT / "outputs" / f"{name}.json").read_text())
         for name in RUN_NAMES
     }
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    expected_slots = set(range(manifest["counts"]["slots"]))
+    slot_errors = []
+    for name, document in runs.items():
+        counts = Counter(row["slot"] for row in document["results"])
+        duplicate = sorted(slot for slot, count in counts.items() if count > 1)
+        missing = sorted(expected_slots - counts.keys())
+        unexpected = sorted(counts.keys() - expected_slots)
+        if duplicate or missing or unexpected:
+            slot_errors.append(dict(run=name, duplicate_slots=duplicate, missing_slots=missing,
+                                    unexpected_slots=unexpected))
+    if slot_errors:
+        diagnostic = canonical({"verdict": "FAIL", "slot_errors": slot_errors})
+        (ROOT / "outputs" / "comparison.json").write_text(diagnostic + "\n")
+        print(diagnostic)
+        raise SystemExit(1)
+
     baseline = runs["primary-run1"]
     by_run = {
         name: {row["slot"]: row for row in document["results"]}
@@ -79,7 +97,19 @@ def main() -> None:
     }
     report["comparison_sha256"] = sha(canonical(report["comparisons"]))
     (ROOT / "outputs" / "comparison.json").write_text(canonical(report) + "\n")
+    if not failures:
+        write_scores(baseline, manifest)
+    summary = {key: report[key] for key in (
+        "verdict", "byte_identical_count", "comparison_count",
+        "scoring_byte_identical_count", "scoring_comparison_count",
+        "failure_count", "comparison_sha256",
+    )}
+    print(canonical(summary))
+    if failures:
+        raise SystemExit(1)
 
+
+def write_scores(baseline: dict[str, Any], manifest: dict[str, Any]) -> None:
     scores = []
     for row in baseline["results"]:
         if row["padding"]:
@@ -93,7 +123,6 @@ def main() -> None:
                 "content_sha256": row["content_sha256"],
             }
         )
-    manifest = json.loads((ROOT / "manifest.json").read_text())
     score_document = {
         "source_run": "primary-run1",
         "source_aggregate_sha256": baseline["aggregate_sha256"],
@@ -102,14 +131,6 @@ def main() -> None:
         "scores": scores,
     }
     (ROOT / "outputs" / "scores.json").write_text(canonical(score_document) + "\n")
-    summary = {key: report[key] for key in (
-        "verdict", "byte_identical_count", "comparison_count",
-        "scoring_byte_identical_count", "scoring_comparison_count",
-        "failure_count", "comparison_sha256",
-    )}
-    print(canonical(summary))
-    if failures:
-        raise SystemExit(1)
 
 
 if __name__ == "__main__":
