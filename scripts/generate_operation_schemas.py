@@ -106,8 +106,18 @@ def build() -> dict[str, dict[str, object]]:
 
 
 def main() -> int:
+    args = sys.argv[1:]
+    usage = f"usage: {Path(__file__).name} [--write | -h | --help]"
+    if args in (["-h"], ["--help"]):
+        print(f"{usage}\n\nCheck the generated schemas, or update them with --write.")
+        return 0
+    if args and args != ["--write"]:
+        unexpected = args[1] if args[0] in ("--write", "-h", "--help") else args[0]
+        print(f"{usage}\nerror: unexpected argument {unexpected!r}", file=sys.stderr)
+        return 2
+
     text = json.dumps(build(), indent=1, sort_keys=False) + "\n"
-    if sys.argv[1:] == ["--write"]:
+    if args:
         OUTPUT.write_text(text, encoding="utf-8")
         return 0
     if OUTPUT.read_text(encoding="utf-8") != text:
