@@ -624,7 +624,7 @@ def consistency_checks(summaries: list[dict[str, Any]], args: argparse.Namespace
     checks = {
         "endpoint_count": len(summaries),
         "all_endpoints_ok": all(summary.get("ok") is True for summary in summaries),
-        "all_nodes_running": all(status == "running" for status in node_statuses if status),
+        "all_nodes_running": bool(node_statuses) and all(status == "running" for status in node_statuses),
         "chain_consistent": len(chain_ids) <= 1,
         "genesis_consistent": len(genesis_hashes) <= 1,
         "protocol_version_consistent": len(protocol_versions) <= 1,
