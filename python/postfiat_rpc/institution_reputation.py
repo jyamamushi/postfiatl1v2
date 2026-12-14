@@ -78,15 +78,19 @@ def score_institution(
     request = build_request(entity, endpoint)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return _response_content(json.load(response))
+            try:
+                document = json.load(response)
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise InstitutionReputationError(
+                    "local inference returned invalid JSON"
+                ) from exc
+            return _response_content(document)
     except urllib.error.HTTPError as exc:
         raise InstitutionReputationError(
             f"local inference failed with HTTP {exc.code}"
         ) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         raise InstitutionReputationError("local inference request failed") from exc
-    except json.JSONDecodeError as exc:
-        raise InstitutionReputationError("local inference returned invalid JSON") from exc
 
 
 def build_parser() -> argparse.ArgumentParser:

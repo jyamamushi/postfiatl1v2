@@ -97,6 +97,44 @@ class CobaltUiTests(unittest.TestCase):
             },
         )
 
+    def test_snapshot_cache_read_isolated_from_nested_mutation(self) -> None:
+        collector = mock.Mock(spec=cobalt_ui.SnapshotCollector)
+        collector.collect.side_effect = [
+            {"rows": [{"labels": [label]}]} for label in ("initial", "expired", "forced")
+        ]
+        cache = cobalt_ui.SnapshotCache(collector, ttl_seconds=10.0)
+
+        with mock.patch.object(cobalt_ui.time, "monotonic", return_value=100.0) as clock:
+            first = cache.get()
+            self.assertEqual(first, {"rows": [{"labels": ["initial"]}]})
+            collector.collect.assert_called_once_with()
+            first["rows"][0]["labels"].append("caller edit")
+
+            clock.return_value = 109.0
+            hit = cache.get()
+            collector.collect.assert_called_once_with()
+            self.assertEqual(hit, {"rows": [{"labels": ["initial"]}]})
+            hit["rows"][0]["labels"].clear()
+            self.assertEqual(cache.get(), {"rows": [{"labels": ["initial"]}]})
+            collector.collect.assert_called_once_with()
+
+            clock.return_value = 110.0
+            refreshed = cache.get()
+            self.assertEqual(refreshed, {"rows": [{"labels": ["expired"]}]})
+            self.assertEqual(collector.collect.call_count, 2)
+            refreshed["rows"][0]["labels"].clear()
+            self.assertEqual(cache.get(), {"rows": [{"labels": ["expired"]}]})
+            self.assertEqual(collector.collect.call_count, 2)
+
+            clock.return_value = 115.0
+            forced = cache.get(force=True)
+            self.assertEqual(forced, {"rows": [{"labels": ["forced"]}]})
+            self.assertEqual(collector.collect.call_count, 3)
+            forced["rows"][0]["labels"].clear()
+            clock.return_value = 124.0
+            self.assertEqual(cache.get(), {"rows": [{"labels": ["forced"]}]})
+            self.assertEqual(collector.collect.call_count, 3)
+
     def test_snapshot_separates_ready_evidence_from_foundation_authority(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             snapshot = self.make_collector(Path(directory)).collect()

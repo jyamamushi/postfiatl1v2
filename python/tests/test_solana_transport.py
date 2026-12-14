@@ -1,4 +1,4 @@
-"""Transport bounds for the Solana NAV observation adapter."""
+"""Transport bounds and stake summaries for the Solana NAV observation adapter."""
 
 from __future__ import annotations
 
@@ -72,6 +72,36 @@ class SolanaRpcTransportTests(unittest.TestCase):
         with _urlopen_returning(body):
             with self.assertRaisesRegex(RuntimeError, "solana rpc error"):
                 solana._rpc("getBalance", ["Addr1"], "http://rpc.test")
+
+
+class SolanaStakeSummaryTests(unittest.TestCase):
+    def test_null_parsed_non_stake_data_reports_empty_summary(self) -> None:
+        empty = {"delegated_lamports": 0, "rent_exempt_reserve_lamports": 0, "voter": ""}
+        self.assertEqual(solana.stake_summary({"data": {}}), empty)
+        self.assertEqual(solana.stake_summary({"data": {"parsed": None}}), empty)
+
+    def test_delegated_data_reports_exact_stake_reserve_and_voter(self) -> None:
+        account = {
+            "data": {
+                "parsed": {
+                    "type": "delegated",
+                    "info": {
+                        "meta": {"rentExemptReserve": "2282880"},
+                        "stake": {
+                            "delegation": {"stake": "9007199254740993", "voter": "Vote1"}
+                        },
+                    },
+                }
+            }
+        }
+        self.assertEqual(
+            solana.stake_summary(account),
+            {
+                "delegated_lamports": 9007199254740993,
+                "rent_exempt_reserve_lamports": 2282880,
+                "voter": "Vote1",
+            },
+        )
 
 
 if __name__ == "__main__":

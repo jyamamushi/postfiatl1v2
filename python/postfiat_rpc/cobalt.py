@@ -1786,7 +1786,9 @@ def render_human(result: dict[str, Any]) -> str:
                 "  Stage validation: "
                 + ", ".join(
                     f"{stage}={micros}us"
-                    for stage, micros in report.get("stage_validation_micros", {}).items()
+                    for stage, micros in sorted(
+                        report.get("stage_validation_micros", {}).items()
+                    )
                 ),
                 "  Live authority: no",
             ]

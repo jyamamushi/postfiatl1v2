@@ -87,14 +87,34 @@ def read(path, limit):
 
 
 def report_html(value):
-    registration_value = value.get('registration') or {}
-    receipt = value.get('receipt') or {}
-    fields = [('Chain', value.get('chainId')), ('Registration', value.get('registrationId')),
-        ('Receipt present', bool(receipt)), ('Inclusion height', receipt.get('inclusion_height')),
-        ('Transaction', receipt.get('transaction_hash')),
-        ('Program', registration_value.get('operation', {}).get('program_sha256')),
-        ('Verification key', registration_value.get('operation', {}).get('sp1_program_vkey'))]
-    rows = ''.join('<tr><th>' + html.escape(name) + '</th><td>' + html.escape(str(item)) + '</td></tr>' for name,item in fields)
+    def mapping(item):
+        return item if isinstance(item, dict) else {}
+
+    def label_text(item):
+        return item if isinstance(item, str) and item.strip() else None
+
+    operation = mapping(mapping(value.get('registration')).get('operation'))
+    raw_receipt = value.get('receipt')
+    receipt = mapping(raw_receipt)
+    height = receipt.get('inclusion_height')
+    height = height if type(height) is int else None
+    transaction = label_text(receipt.get('transaction_hash'))
+    if raw_receipt is not None and not isinstance(raw_receipt, dict):
+        receipt_status = 'Malformed'
+    elif not receipt:
+        receipt_status = 'Absent'
+    elif height is None or transaction is None:
+        receipt_status = 'Partial'
+    else:
+        receipt_status = 'Present'
+
+    fields = [('Chain', label_text(value.get('chainId'))),
+        ('Registration', label_text(value.get('registrationId'))),
+        ('Receipt status', receipt_status), ('Inclusion height', height),
+        ('Transaction', transaction), ('Program', label_text(operation.get('program_sha256'))),
+        ('Verification key', label_text(operation.get('sp1_program_vkey')))]
+    rows = ''.join(f'<tr><th>{html.escape(name)}</th><td>'
+        f'{html.escape("Unavailable" if item is None else str(item))}</td></tr>' for name, item in fields)
     return ('<!doctype html><html lang="en"><meta charset="utf-8"><title>YOLO target receipt</title>'
         '<style>body{font:16px system-ui;max-width:1000px;margin:3rem auto;padding:1rem;color:#17212b}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.8rem;border-bottom:1px solid #ddd;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>'
         '<h1>YOLO target receipt</h1><p>Public node-reported evidence. A portfolio target does not execute trades or establish reserves.</p><table>'
@@ -140,8 +160,11 @@ def main(argv=None):
                 or config['sp1_program_vkey'] != args.expected_vkey): raise ValueError('node registration differs from independent pins')
     else:
         result = json.loads(read(args.receipt, 4*1024*1024))
-        if result.get('schema') != 'postfiat.yolo.target_receipt_query.v1': raise ValueError('invalid receipt query schema')
-        with Path(args.output).open('x') as stream: stream.write(report_html(result))
+        if not isinstance(result, dict) or result.get('schema') != 'postfiat.yolo.target_receipt_query.v1':
+            raise ValueError('invalid receipt query schema')
+        report = report_html(result)
+        with Path(args.output).open('x', encoding='utf-8') as stream:
+            stream.write(report)
         return 0
     with Path(args.output).open('x') as stream: stream.write(json.dumps(result,indent=2)+'\n')
     print(json.dumps({'output':args.output,'registrationId':registration_id(config) if args.command.startswith('prepare-') else args.registration_id}))

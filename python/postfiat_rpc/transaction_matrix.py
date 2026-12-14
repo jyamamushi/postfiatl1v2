@@ -70,7 +70,16 @@ def rpc_probe(name: str, call: Callable[[], Any], *, summarize: Callable[[Any], 
             "error_type": type(error).__name__,
         }
     if summarize is not None:
-        result = summarize(result)
+        try:
+            result = summarize(result)
+        except ValueError:
+            return {
+                "name": name,
+                "ok": False,
+                "duration_ms": round((time.monotonic() - started) * 1000, 3),
+                "error": {"code": "summary_value_error"},
+                "error_type": "ValueError",
+            }
     return {
         "name": name,
         "ok": True,

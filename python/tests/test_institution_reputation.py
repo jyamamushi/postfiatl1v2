@@ -58,6 +58,30 @@ class InstitutionReputationTests(unittest.TestCase):
         ):
             self.assertEqual(score_institution("University of Waterloo"), expected)
 
+    def test_invalid_response_encoding_is_a_structured_error(self) -> None:
+        response = FakeResponse(b'{"choices": [{"message": {"content": "\xff"}}]}')
+        with patch(
+            "postfiat_rpc.institution_reputation.urllib.request.urlopen",
+            return_value=response,
+        ):
+            with self.assertRaisesRegex(
+                InstitutionReputationError, "^local inference returned invalid JSON$"
+            ):
+                score_institution("University of Waterloo")
+
+    def test_score_accepts_valid_utf16_response(self) -> None:
+        expected = "Université reconnue. Score: 98/100"
+        response = FakeResponse(
+            json.dumps(
+                {"choices": [{"message": {"content": expected}}]}, ensure_ascii=False
+            ).encode("utf-16")
+        )
+        with patch(
+            "postfiat_rpc.institution_reputation.urllib.request.urlopen",
+            return_value=response,
+        ):
+            self.assertEqual(score_institution("Université de Montréal"), expected)
+
     def test_score_fails_without_model_response(self) -> None:
         response = FakeResponse(json.dumps({"choices": []}).encode())
         with patch(
