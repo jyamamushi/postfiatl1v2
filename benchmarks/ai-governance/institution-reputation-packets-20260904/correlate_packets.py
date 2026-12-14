@@ -102,7 +102,10 @@ def host(url: str) -> str:
 def registrable(domain: str | None) -> str:
     if not domain:
         return ""
-    labels = domain.lower().strip(".").split(".")
+    domain = domain.lower().strip(".")
+    if domain in SHARED_HOSTING_SUFFIXES:
+        return ""
+    labels = domain.split(".")
     for n in (2, 3):
         if len(labels) > n and ".".join(labels[-n:]) in SHARED_HOSTING_SUFFIXES:
             return ".".join(labels[-(n + 1):])
