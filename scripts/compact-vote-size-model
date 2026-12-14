@@ -148,9 +148,12 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     templates = {}
     for store in args.stores:
-        block = ACCOUNT.load_blocks(store)[-1]
-        templates[len(block["header"]["certificate"]["validators"])] = block
-    last = ACCOUNT.load_blocks(args.stores[-1])[-1]
+        blocks = ACCOUNT.load_blocks(store)
+        if not blocks:
+            print(f"{store}: no blocks", file=sys.stderr)
+            return 1
+        last = blocks[-1]
+        templates[len(last["header"]["certificate"]["validators"])] = last
     out = {"checks": [], "options": [], "decisions": [], "frame": []}
 
     def template_for(n):
