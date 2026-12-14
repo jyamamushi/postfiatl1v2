@@ -109,6 +109,8 @@ def selection(tokens: list[str]) -> tuple[list[str], list[str], list[str], bool,
     for arg in args:
         if arg == "--skip":
             skips.append(next(args))
+        elif arg.startswith("--skip="):
+            skips.append(arg.removeprefix("--skip="))
         elif arg == "--exact":
             exact = True
         elif arg in ("--ignored", "--include-ignored"):
