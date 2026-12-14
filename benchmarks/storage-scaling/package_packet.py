@@ -691,9 +691,16 @@ def git_clean() -> bool:
 
 
 def validate_capture_time(value: str) -> None:
-    if not value.endswith("Z"):
-        raise ValueError("--captured-at must be UTC and end with Z")
-    datetime.fromisoformat(value[:-1] + "+00:00")
+    if re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z",
+        value,
+    ) is None:
+        raise ValueError("--captured-at must use YYYY-MM-DDTHH:MM:SS[.ffffff]Z")
+    try:
+        # The UTC marker and optional fraction are already checked by the pattern.
+        datetime.fromisoformat(value[:19])
+    except ValueError as exc:
+        raise ValueError("--captured-at must be a valid UTC date and time") from exc
 
 
 def redaction_record(
