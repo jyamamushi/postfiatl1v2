@@ -12,7 +12,7 @@ export function configuredFleetEndpoints(env = process.env) {
   if (hosts.length !== portValues.length) {
     throw new Error('VALIDATOR_HOSTS and VALIDATOR_RPC_PORTS length mismatch');
   }
-  const ports = portValues.map(value => Number(value));
+  const ports = portValues.map(value => /^[0-9]+$/.test(value) ? Number(value) : NaN);
   if (ports.some(port => !Number.isInteger(port) || port < 1 || port > 65535)) {
     throw new Error('VALIDATOR_RPC_PORTS contains an invalid port');
   }
