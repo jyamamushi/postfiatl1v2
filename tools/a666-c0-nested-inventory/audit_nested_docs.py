@@ -160,7 +160,7 @@ def dead_script_reference_audit(paths: set[str]) -> dict[str, Any]:
             "utf-8", errors="surrogateescape"
         ).splitlines():
             line = raw_line[len(prefix) :] if raw_line.startswith(prefix) else raw_line
-            pieces = line.split(":", 2)
+            pieces = line.rsplit(":", 2)
             if len(pieces) != 3:
                 continue
             location, _, reference = pieces
