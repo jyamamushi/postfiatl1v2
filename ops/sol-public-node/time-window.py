@@ -29,12 +29,12 @@ def main():
         parser.exit(1, f"observer replay at {local_slot}, public finalized head {head}\n")
     first, last = head + 12, head + 35
     directory = args.ledger / "public-capture"
-    temp = directory / f".slots-{os.getpid()}"
-    temp.write_text(f"{first} {last}\n")
-    temp.replace(directory / "slots")
-    print(f"armed {first}..{last} public={head} observer={local_slot}", flush=True)
     journal = directory / f"finality-{first}-{last}.jsonl"
     with journal.open("x") as out:
+        temp = directory / f".slots-{os.getpid()}"
+        temp.write_text(f"{first} {last}\n")
+        temp.replace(directory / "slots")
+        print(f"armed {first}..{last} public={head} observer={local_slot}", flush=True)
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             row = {"request_ns": time.time_ns()}
