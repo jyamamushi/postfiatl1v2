@@ -641,6 +641,7 @@ def aggregate_round_reports(
             for key in report.get("checks", {})
         }
     }
+    combined["status"] = "passed" if all(combined["checks"].values()) else "failed"
     combined["latency"] = {
         metric: latency_stats([float(row[metric]) for row in iterations])
         for metric in (
