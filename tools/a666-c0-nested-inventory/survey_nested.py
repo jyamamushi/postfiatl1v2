@@ -202,11 +202,15 @@ def parse_status(worktree: Path) -> tuple[list[dict[str, str]], list[str]]:
     assert output is not None
     dirty: list[dict[str, str]] = []
     untracked: list[str] = []
-    for record in output.split("\0"):
+    records = iter(output.split("\0"))
+    for record in records:
         if not record:
             continue
         status = record[:2]
         raw_path = record[3:]
+        if "R" in status or "C" in status:
+            # Porcelain v1 -z puts the bare source path after the destination.
+            next(records, None)
         if status == "??":
             untracked.append(raw_path)
         else:
