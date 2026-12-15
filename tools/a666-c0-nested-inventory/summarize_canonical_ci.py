@@ -49,9 +49,10 @@ COMMANDS = {
 }
 
 RESULT_RE = re.compile(
-    rb"test result: (ok|FAILED)\.\s+"
-    rb"(\d+) passed;\s+(\d+) failed;\s+(\d+) ignored;\s+"
-    rb"(\d+) measured;\s+(\d+) filtered out"
+    rb"^test result: (ok|FAILED)\.[ \t]+"
+    rb"(\d+) passed;[ \t]+(\d+) failed;[ \t]+(\d+) ignored;[ \t]+"
+    rb"(\d+) measured;[ \t]+(\d+) filtered out",
+    re.MULTILINE,
 )
 
 
