@@ -116,6 +116,28 @@ contract ERC20BridgeVaultL1Test {
         require(vault.totalObligations() == 1_000_000, "obligations delta mismatch");
     }
 
+    function testTwoDepositsSumObligations() public {
+        string memory recipient = "pf1lanecrecipient";
+        bytes32 routeBinding = keccak256("ethereum-sepolia-usdc-v1-route-binding");
+        token.mint(address(this), 42);
+        token.approve(address(vault), 42);
+        require(vault.totalObligations() == 0, "initial obligations");
+        require(token.balanceOf(address(vault)) == 0, "initial vault balance");
+        require(token.balanceOf(address(this)) == 42, "initial depositor balance");
+
+        bytes32 first = vault.depositV2(17, recipient, bytes32(uint256(1)), routeBinding);
+        require(vault.totalObligations() == 17, "first deposit obligations");
+        require(token.balanceOf(address(vault)) == 17, "first deposit vault balance");
+        require(token.balanceOf(address(this)) == 25, "first deposit depositor balance");
+
+        bytes32 second = vault.depositV2(25, recipient, bytes32(uint256(2)), routeBinding);
+        require(vault.totalObligations() == 42, "obligations must sum both deposits");
+        require(token.balanceOf(address(vault)) == 42, "final vault balance");
+        require(token.balanceOf(address(this)) == 0, "final depositor balance");
+        require(first != second, "duplicate deposit id");
+        require(vault.depositSeen(first) && vault.depositSeen(second), "missing deposit record");
+    }
+
     function testDepositStorageMatchesFrozenGuestDecode() public {
         uint256 amount = 25_000_000;
         string memory recipient = "pf1mainnetcampaignrecipient";
