@@ -16,6 +16,7 @@ import {
 } from "../src/PFTLUniswapHandoffController.sol";
 
 interface HandoffVm {
+    function assertEq(uint256 actual, uint256 expected, string calldata message) external pure;
     function expectRevert(bytes calldata data) external;
     function roll(uint256 height) external;
     function warp(uint256 timestamp) external;
@@ -383,6 +384,30 @@ contract PFTLUniswapHandoffControllerTest {
 
         vm.prank(RECIPIENT);
         _expectReturnBurnRevert(1, PFTL_RECIPIENT, _pftlBytes(0x44), bytes32(uint256(0x999A)));
+    }
+
+    function testTwoReturnBurnsAccumulate() public {
+        controller.consumeMintOnly(_packet(100, 10, 1_500, bytes32(0)));
+        _assertReturnBurnState(0, 10);
+
+        bytes memory destination = _pftlBytes(0x33);
+        vm.prank(RECIPIENT);
+        bytes32 first = controller.burnForPftlReturn(4, PFTL_RECIPIENT, destination, bytes32(uint256(1)));
+        _assertTrue(first != bytes32(0), "first burn id");
+        _assertReturnBurnState(4, 6);
+
+        vm.prank(RECIPIENT);
+        bytes32 second = controller.burnForPftlReturn(3, PFTL_RECIPIENT, destination, bytes32(uint256(2)));
+        _assertTrue(second != bytes32(0) && second != first, "second burn id must be nonzero and distinct");
+        _assertReturnBurnState(7, 3);
+    }
+
+    function _assertReturnBurnState(uint256 burned, uint256 remaining) private view {
+        vm.assertEq(controller.total_return_burned_atoms(), burned, "cumulative return burns");
+        _assertEq(controller.total_minted_atoms(), 10, "lifetime minted");
+        _assertEq(controller.outstanding_minted_atoms(), remaining, "outstanding minted");
+        _assertEq(wrapped.totalSupply(), remaining, "wrapped supply");
+        _assertEq(wrapped.balanceOf(RECIPIENT), remaining, "recipient balance");
     }
 
     function testWrappedTokenZeroTransfersAndControllerLockDecision() public {
