@@ -81,6 +81,26 @@ contract MintControllerTest {
         _assertEq(controller.released_mint_atoms_by_pending_id(pending_id), 0, "released");
     }
 
+    function testConcurrentMintEscrowTotals() public {
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
+        _assertPendingMintTotals(pending_id, 0, 0);
+
+        bytes32 first_id = controller.requestMint(envelope, 100);
+        _assertPendingMintTotals(pending_id, 100, 1);
+
+        bytes32 second_id = controller.requestMint(envelope, 60);
+        _assertTrue(first_id != second_id, "distinct escrow ids");
+        _assertPendingMintTotals(pending_id, 160, 2);
+    }
+
+    function _assertPendingMintTotals(bytes32 pending_id, uint256 atoms, uint256 count) private view {
+        _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), atoms, "escrowed asset total");
+        _assertEq(controller.requested_mint_atoms_by_pending_id(pending_id), atoms, "requested pending total");
+        _assertEq(controller.unresolved_mint_escrow_count(), count, "unresolved escrows");
+        _assertEq(controller.released_atoms_by_asset(ASSET_ID), 0, "released asset");
+        _assertEq(controller.released_mint_atoms_by_pending_id(pending_id), 0, "released pending");
+    }
+
     function testRequestMintRespectsCap() public {
         (MarketOpsEnvelope memory envelope,) = _acceptedEnvelope(1, 50);
 
