@@ -70,6 +70,23 @@ contract MarketOpsVaultTest {
         vault.setVenue(VENUE_ID, address(venue));
     }
 
+    function testVenueTopUpsAccumulate() public {
+        bytes32 other_venue_id = bytes32(uint256(0x40));
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 0, "initial reserve");
+        _assertEq(reserve_token.balanceOf(address(vault)), 0, "initial vault balance");
+        _assertEq(vault.venue_reserve_balance(other_venue_id), 0, "initial other reserve");
+
+        _fund(31);
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 31, "first deposit");
+        _assertEq(reserve_token.balanceOf(address(vault)), 31, "vault after first deposit");
+        _assertEq(vault.venue_reserve_balance(other_venue_id), 0, "other reserve after first deposit");
+
+        _fund(11);
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 42, "accumulated reserve");
+        _assertEq(reserve_token.balanceOf(address(vault)), 42, "vault after top-up");
+        _assertEq(vault.venue_reserve_balance(other_venue_id), 0, "other reserve after top-up");
+    }
+
     function testVaultBuysBelowPriceLimit() public {
         venue.setPriceUsdE8(470_000_000);
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
