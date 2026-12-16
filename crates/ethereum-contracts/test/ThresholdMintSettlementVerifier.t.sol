@@ -90,6 +90,30 @@ contract ThresholdMintSettlementVerifierTest {
         verifier.submitSettlementCertificate(certificate, _signatures(digest, 3));
     }
 
+    function testLiquidityOnlySettlementPreservesValue() public {
+        bytes32 escrow_id = controller.requestMint(envelope, 100);
+        ThresholdMintSettlementVerifier.SettlementCertificate memory certificate = _certificate(escrow_id);
+        certificate.settled_proceeds_usd_e8 = 0;
+        certificate.locked_liquidity_usd_e8 = 100;
+        bytes32 digest = verifier.certificateDigest(certificate);
+        bytes32 proof_hash = verifier.submitSettlementCertificate(certificate, _signatures(digest, 3));
+
+        (uint256 proceeds, uint256 liquidity) =
+            verifier.verifiedSettlement(PENDING_ID, escrow_id, address(this), 100, proof_hash);
+        _assertEq(proceeds, 0, "liquidity-only proceeds");
+        _assertEq(liquidity, 100, "certified liquidity");
+
+        certificate.locked_liquidity_usd_e8 = 0;
+        try verifier.certificateDigest(certificate) {
+            revert("zero settlement accepted");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(
+                ThresholdMintSettlementVerifier.ZeroAmount.selector, bytes32("settlement_value")
+            );
+            require(keccak256(reason) == keccak256(expected), "unexpected settlement error");
+        }
+    }
+
     function testUnderQuorumDuplicateRejectedReceiptAndTamperingCannotRelease() public {
         bytes32 escrow_id = controller.requestMint(envelope, 100);
         ThresholdMintSettlementVerifier.SettlementCertificate memory certificate = _certificate(escrow_id);
