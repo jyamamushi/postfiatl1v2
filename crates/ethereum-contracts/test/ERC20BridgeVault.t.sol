@@ -4,6 +4,15 @@ pragma solidity ^0.8.24;
 import {IPFTLWithdrawalVerifier, IERC20BridgeToken, ERC20BridgeVault} from "../src/ERC20BridgeVault.sol";
 
 interface BridgeVaultVm {
+    struct Log {
+        bytes32[] topics;
+        bytes data;
+        address emitter;
+    }
+
+    function recordLogs() external;
+    function getRecordedLogs() external returns (Log[] memory);
+    function assertEq(uint256 actual, uint256 expected, string calldata message) external pure;
     function warp(uint256 timestamp) external;
     function prank(address sender) external;
 }
@@ -46,10 +55,7 @@ contract ERC20BridgeVaultTest {
             vault.depositIdV2(address(this), 1_000_000, recipient_hash, bytes32(uint256(0x1234)), route_binding);
 
         bytes32 deposit_id = vault.depositV2(
-            1_000_000,
-            "bridge-recipient-000000000000000000000000",
-            bytes32(uint256(0x1234)),
-            route_binding
+            1_000_000, "bridge-recipient-000000000000000000000000", bytes32(uint256(0x1234)), route_binding
         );
 
         _assertEq(deposit_id, expected_deposit_id, "deposit id");
@@ -57,11 +63,52 @@ contract ERC20BridgeVaultTest {
         _assertEq(token.balanceOf(address(vault)), 1_000_000, "vault balance");
         _assertEq(token.balanceOf(address(this)), 0, "depositor balance");
         _expectDepositV2Revert(
-            1_000_000,
-            "bridge-recipient-000000000000000000000000",
-            bytes32(uint256(0x1234)),
-            route_binding
+            1_000_000, "bridge-recipient-000000000000000000000000", bytes32(uint256(0x1234)), route_binding
         );
+    }
+
+    function testDepositEventMatchesCustody() public {
+        uint256 amount = 1_000_000;
+        string memory recipient = "bridge-recipient-000000000000000000000000";
+        bytes32 route = keccak256("governed-route-profile-1");
+        token.mint(address(this), amount);
+        token.approve(address(vault), amount);
+        uint256 depositor_before = token.balanceOf(address(this));
+        uint256 vault_before = token.balanceOf(address(vault));
+
+        vm.recordLogs();
+        bytes32 deposit_id = vault.depositV2(amount, recipient, bytes32(uint256(0x1234)), route);
+        BridgeVaultVm.Log memory entry = _singleDepositLog();
+        _assertEq(entry.topics.length, 4, "deposit topic count");
+        _assertEq(entry.topics[1], deposit_id, "deposit id");
+        _assertEq(entry.topics[2], bytes32(uint256(uint160(address(this)))), "depositor");
+        _assertEq(entry.topics[3], keccak256(bytes(recipient)), "recipient hash");
+
+        (, uint256 reported,, bytes32 binding, uint256 chain, address emitter, address asset) =
+            abi.decode(entry.data, (string, uint256, bytes32, bytes32, uint256, address, address));
+        _assertEq(binding, route, "route binding");
+        _assertEq(chain, block.chainid, "source chain");
+        _assertTrue(emitter == address(vault), "event vault");
+        _assertTrue(asset == address(token), "event token");
+        uint256 debit = depositor_before - token.balanceOf(address(this));
+        uint256 credit = token.balanceOf(address(vault)) - vault_before;
+        _assertEq(debit, amount, "depositor debit");
+        _assertEq(credit, amount, "vault credit");
+        vm.assertEq(reported, debit, "reported amount vs depositor debit");
+        vm.assertEq(reported, credit, "reported amount vs vault credit");
+    }
+
+    function _singleDepositLog() private returns (BridgeVaultVm.Log memory entry) {
+        BridgeVaultVm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 matches;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(vault) || logs[i].topics.length == 0) continue;
+            if (logs[i].topics[0] == ERC20BridgeVault.ERC20BridgeDepositedV2.selector) {
+                entry = logs[i];
+                ++matches;
+            }
+        }
+        _assertEq(matches, 1, "vault deposit event count");
     }
 
     function testLegacyAndUnboundDepositsFailBeforeTokenMutation() public {
