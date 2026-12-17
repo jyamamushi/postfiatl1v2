@@ -75,6 +75,25 @@ contract PFTLBridgeAdapterTest {
         );
     }
 
+    function testCapsIncludeLastValidSecond() public {
+        vm.warp(1_000);
+        MarketOpsEnvelope memory envelope = _envelope(1, 1_100, 1_600, 950);
+        bytes32 pending_id = adapter.submitEnvelope(envelope, ENVELOPE_HASH);
+
+        vm.warp(1_100);
+        adapter.finalizeEnvelope(pending_id);
+
+        vm.warp(1_600);
+        _assertTrue(adapter.isEnvelopeExecutable(pending_id), "executable at expiry");
+        _assertEq(adapter.reserveDeployCapUsdE8(pending_id), 25_875e8, "reserve cap at expiry");
+        _assertEq(adapter.mintCapAtoms(pending_id), 8_300, "mint cap at expiry");
+
+        vm.warp(1_601);
+        _assertTrue(!adapter.isEnvelopeExecutable(pending_id), "not executable after expiry");
+        _assertEq(adapter.reserveDeployCapUsdE8(pending_id), 0, "reserve cap after expiry");
+        _assertEq(adapter.mintCapAtoms(pending_id), 0, "mint cap after expiry");
+    }
+
     function testStaleDataWindowRejected() public {
         vm.warp(1_000);
         MarketOpsEnvelope memory envelope = _envelope(1, 1_100, 1_600, 900);
