@@ -118,6 +118,21 @@ contract PFTLWithdrawalVerifierTest {
         _assertTrue(!verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "expired");
     }
 
+    function testLateFinalizationKeepsOriginalExpiry() public {
+        vm.warp(1_000);
+        bytes32 pending_id = _submitValidProof();
+        _assertEq(verifier.getProofExpiresAt(pending_id), 2_100, "original expiry");
+
+        vm.warp(1_500);
+        verifier.finalizeProof(pending_id);
+        _assertEq(verifier.getProofExpiresAt(pending_id), 2_100, "expiry changed on finalization");
+
+        vm.warp(2_100);
+        _assertTrue(verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "accepted at expiry");
+        vm.warp(2_101);
+        _assertTrue(!verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "expired");
+    }
+
     function testWithdrawalPlanIdsMatchPFTLVector() public view {
         bytes32 packet_digest = 0xd3a51b4b26388c6b5a65a95cfccd3b3c8118b22bc18b8e0ec7f8f7fc5c130b84;
         bytes32 hash_commitment = 0xc04691b95e3006772b9bafe7cddbcfbaf7fb9585fb61afb1d84102be2e169e22;
