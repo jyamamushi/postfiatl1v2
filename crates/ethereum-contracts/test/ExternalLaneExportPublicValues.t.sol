@@ -72,6 +72,17 @@ contract ExternalLaneExportPublicValuesTest {
         require(d.proofNullifier == F.PROOF_NULLIFIER, "proof_nullifier");
     }
 
+    function testLaneAmountPreservesHighWord() public view {
+        bytes memory data = F.PUBLIC_VALUES;
+        // Set bit 32 of tag 27's big-endian uint64, preserving the low word (1_000_000).
+        require(data[1069] == 0x00, "unexpected amount high word");
+        data[1069] = 0x01;
+
+        PFTLFinalityVerifierV1.DecodedEgress memory d = verifier.decodePublicValues(data);
+        require(d.amount == 4_295_967_296, "amount high word");
+        require(d.recipient == address(F.RECIPIENT), "recipient");
+    }
+
     function testLaneExportPublicValuesRefuseAnyTrailingByte() public {
         (bool ok,) = address(verifier)
             .call(abi.encodeCall(PFTLFinalityVerifierV1.decodePublicValues, (bytes.concat(F.PUBLIC_VALUES, hex"00"))));
