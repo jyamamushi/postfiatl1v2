@@ -107,6 +107,27 @@ contract MintControllerTest {
         _assertEq(controller.settled_value_usd_e8_by_pending_id(pending_id), 500e8, "settled value");
     }
 
+    function testTwoReleasesAccumulateSettlementValue() public {
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
+        bytes32 first_escrow_id = controller.requestMint(envelope, 100);
+        bytes32 second_escrow_id = controller.requestMint(envelope, 100);
+
+        _attest(pending_id, first_escrow_id, bytes32(uint256(0x5555)), 500e8, 0);
+        controller.releaseMint(envelope, first_escrow_id, _settledProof(500e8));
+        _assertEq(controller.settled_value_usd_e8_by_pending_id(pending_id), 500e8, "first settlement");
+        _assertEq(controller.unresolved_mint_escrow_count(), 1, "one escrow remaining");
+
+        MintController.SettlementProof memory second_proof = _settledProof(600e8);
+        second_proof.proof_hash = bytes32(uint256(0x6666));
+        _attest(pending_id, second_escrow_id, second_proof.proof_hash, 600e8, 0);
+        controller.releaseMint(envelope, second_escrow_id, second_proof);
+        _assertEq(controller.settled_value_usd_e8_by_pending_id(pending_id), 1100e8, "total settlement");
+        _assertEq(controller.released_mint_atoms_by_pending_id(pending_id), 200, "released pending");
+        _assertEq(controller.unresolved_mint_escrow_count(), 0, "all escrows resolved");
+        _assertEq(asset.balanceOf(address(this)), 200, "beneficiary balance");
+        _assertEq(asset.balanceOf(address(controller)), 0, "controller balance");
+    }
+
     function testFabricatedBeneficiarySettlementIsRejectedWithoutVerifierRecord() public {
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
         bytes32 escrow_id = controller.requestMint(envelope, 100);
