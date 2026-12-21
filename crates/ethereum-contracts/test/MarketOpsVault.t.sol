@@ -109,6 +109,33 @@ contract MarketOpsVaultTest {
         _assertEq(vault.venue_reserve_balance(VENUE_ID), 13_000_000, "remaining reserve");
     }
 
+    function testRemainingReserveTracksSpendAndExpiry() public {
+        venue.setPriceUsdE8(470_000_000);
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 50e8, 0);
+        _assertEq(_remainingReserve(bytes32(0)), 0, "unknown pending ID");
+        _assertEq(_remainingReserve(pending_id), 50e8, "initial budget");
+
+        _fund(60_000_000);
+        uint256 received = vault.executeBuy(envelope, _route(pending_id), 47_000_000, 10, 1_200);
+        _assertEq(received, 10, "received");
+        _assertEq(_remainingReserve(pending_id), 3e8, "after buy");
+
+        _expectExecuteRevert(envelope, _route(pending_id), 4_700_000, 1, 1_200);
+        _assertEq(_remainingReserve(pending_id), 3e8, "after reverted buy");
+
+        vm.warp(1_601);
+        _assertEq(_remainingReserve(pending_id), 0, "expired budget");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 47e8, "deployed after expiry");
+    }
+
+    function _remainingReserve(bytes32 pending_id) private view returns (uint256) {
+        (bool success, bytes memory data) =
+            address(vault).staticcall(abi.encodeWithSignature("remainingReserveDeployUsdE8(bytes32)", pending_id));
+        require(success, "remainingReserveDeployUsdE8 call failed");
+        _assertEq(data.length, 32, "unexpected budget return length");
+        return abi.decode(data, (uint256));
+    }
+
     function testVaultBurnsAcquiredUnits() public {
         venue.setPriceUsdE8(470_000_000);
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);

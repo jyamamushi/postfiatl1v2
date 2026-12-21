@@ -227,6 +227,16 @@ contract MarketOpsVault {
         );
     }
 
+    /// @notice Remaining reserve deployment cap headroom in USD E8, not venue liquidity or a promise of execution.
+    function remainingReserveDeployUsdE8(bytes32 pending_id) external view returns (uint256) {
+        if (address(bridge_adapter) == address(0)) {
+            return 0;
+        }
+        uint256 cap_usd_e8 = bridge_adapter.reserveDeployCapUsdE8(pending_id);
+        uint256 deployed_usd_e8 = deployed_usd_e8_by_pending_id[pending_id];
+        return cap_usd_e8 > deployed_usd_e8 ? cap_usd_e8 - deployed_usd_e8 : 0;
+    }
+
     function maxBuyPriceUsdE8(uint256 nav_floor_usd_e8) public view returns (uint256) {
         return nav_floor_usd_e8 * (BPS - support_discount_bps) / BPS;
     }
