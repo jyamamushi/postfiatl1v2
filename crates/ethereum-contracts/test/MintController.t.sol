@@ -90,6 +90,25 @@ contract MintControllerTest {
         _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), 0, "escrowed");
     }
 
+    function testRemainingMintTracksRequestsNotReleases() public {
+        _assertEq(_remainingMintAtoms(bytes32(0)), 0, "unknown pending id");
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
+        _assertEq(_remainingMintAtoms(pending_id), 8_300, "initial capacity");
+
+        bytes32 escrow_id = controller.requestMint(envelope, 100);
+        _assertEq(_remainingMintAtoms(pending_id), 8_200, "after request");
+        _attest(pending_id, escrow_id, bytes32(uint256(0x5555)), 500e8, 0);
+        controller.releaseMint(envelope, escrow_id, _settledProof(500e8));
+        _assertEq(_remainingMintAtoms(pending_id), 8_200, "after release");
+
+        _expectRequestRevert(envelope, 8_201);
+        _assertEq(_remainingMintAtoms(pending_id), 8_200, "after rejected request");
+
+        vm.warp(1_601);
+        _assertEq(_remainingMintAtoms(pending_id), 0, "expired capacity");
+        _assertEq(controller.requested_mint_atoms_by_pending_id(pending_id), 100, "historical requests");
+    }
+
     function testReleaseMintOnSettlement() public {
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
         bytes32 escrow_id = controller.requestMint(envelope, 100);
@@ -247,6 +266,14 @@ contract MintControllerTest {
         );
 
         _assertEq(asset.balanceOf(address(this)), 100, "released against locked liquidity");
+    }
+
+    function _remainingMintAtoms(bytes32 pending_id) private view returns (uint256) {
+        (bool success, bytes memory result) =
+            address(controller).staticcall(abi.encodeWithSignature("remainingMintAtoms(bytes32)", pending_id));
+        _assertTrue(success, "remainingMintAtoms call failed");
+        _assertEq(result.length, 32, "remainingMintAtoms return length");
+        return abi.decode(result, (uint256));
     }
 
     function _acceptedEnvelope(uint64 epoch, uint256 max_mint_atoms)
