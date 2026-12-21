@@ -75,6 +75,19 @@ contract PFTLWithdrawalVerifierTest {
         _assertTrue(!verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "frozen not accepted");
     }
 
+    function testProofReadinessTracksBothOutcomes() public {
+        vm.warp(1_000);
+        bytes32 pending_id = _submitValidProof();
+        _checkFinalizationReadiness(pending_id, PFTLWithdrawalVerifier.ProofStatus.Accepted);
+    }
+
+    function testChallengedProofReadinessEndsAtFreeze() public {
+        vm.warp(1_000);
+        bytes32 pending_id = _submitValidProof();
+        verifier.challengeProof(pending_id, PFTLWithdrawalVerifier.ChallengeFault.WrongPFTLHash);
+        _checkFinalizationReadiness(pending_id, PFTLWithdrawalVerifier.ProofStatus.Frozen);
+    }
+
     function testUnauthorizedChallengeCannotFreezeValidProof() public {
         vm.warp(1_000);
         bytes32 pending_id = _submitValidProof();
@@ -132,6 +145,24 @@ contract PFTLWithdrawalVerifierTest {
             0x4bdbed3b21db9620f30d416aedde9e195bf82c30be5206ef044766ace730fcb6,
             "withdrawal key"
         );
+    }
+
+    function _checkFinalizationReadiness(bytes32 pending_id, PFTLWithdrawalVerifier.ProofStatus expected) private {
+        _assertTrue(!_canFinalizeProof(bytes32(0)), "unknown proof");
+        vm.warp(1_099);
+        _assertTrue(!_canFinalizeProof(pending_id), "challenge window open");
+        vm.warp(1_100);
+        _assertTrue(_canFinalizeProof(pending_id), "ready at valid_after");
+        verifier.finalizeProof(pending_id);
+        _assertEq(uint256(verifier.getProofStatus(pending_id)), uint256(expected), "final status");
+        _assertTrue(!_canFinalizeProof(pending_id), "already finalized");
+    }
+
+    function _canFinalizeProof(bytes32 pending_id) private view returns (bool) {
+        (bool success, bytes memory result) =
+            address(verifier).staticcall(abi.encodeWithSignature("canFinalizeProof(bytes32)", pending_id));
+        require(success && result.length == 32, "missing or invalid canFinalizeProof");
+        return abi.decode(result, (bool));
     }
 
     function _submitValidProof() private returns (bytes32 pending_id) {
