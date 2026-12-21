@@ -103,6 +103,31 @@ contract ERC20BridgeVaultTest {
         _expectClaimRevert(pending_id);
     }
 
+    function testClaimRecordsWithdrawalId() public {
+        vm.warp(1_000);
+        ERC20BridgeVault.WithdrawalPacket memory packet = _packet(1_500_000, RECIPIENT, bytes32(uint256(0x101)));
+        bytes32 pending_id = _submitApproved(packet, PFTL_WITHDRAWAL_HASH);
+        bytes32 w = keccak256(packet.withdrawal_id);
+        bytes32 b = keccak256(packet.burn_tx_id);
+        _assertTrue(w != b, "distinct withdrawal and burn keys");
+        _assertEq(vault.pending_id_by_burn_tx(b), pending_id, "burn indexed on submission");
+
+        vm.warp(1_100);
+        vault.finalizeWithdrawal(pending_id);
+        _expectClaimRevert(pending_id);
+        _assertTrue(!vault.claimed_withdrawal_id(w), "unfunded withdrawal not claimed");
+        _assertTrue(!vault.claimed_withdrawal_id(b), "unfunded burn not claimed");
+
+        token.mint(address(vault), 1_500_000);
+        vault.claimWithdrawal(pending_id);
+        _assertTrue(vault.claimed_withdrawal_id(w), "withdrawal not recorded");
+        _assertTrue(!vault.claimed_withdrawal_id(b), "burn recorded as withdrawal");
+        _assertEq(vault.pending_id_by_burn_tx(b), pending_id, "burn index preserved");
+        _expectClaimRevert(pending_id);
+        _assertEq(token.balanceOf(RECIPIENT), 1_500_000, "recipient paid once");
+        _assertEq(token.balanceOf(address(vault)), 0, "vault empty");
+    }
+
     function testChallengedWithdrawalFreezesAndCannotPay() public {
         token.mint(address(vault), 1_000_000);
         vm.warp(1_000);
