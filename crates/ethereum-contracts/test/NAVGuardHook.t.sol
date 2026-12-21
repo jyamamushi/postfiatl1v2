@@ -100,6 +100,20 @@ contract NAVGuardHookTest {
         _assertEqUint64(observation.sequence, 2, "remove sequence");
     }
 
+    function testSwapGateIncludesLastFreshSecond() public {
+        vm.warp(1_300);
+        _assertTrue(hook.isPFTLStateFresh(POOL_ID), "fresh at limit");
+        _assertEqBytes4(manager.beforeSwap(POOL_ID), NAVGuardHook.beforeSwap.selector, "swap at limit");
+
+        vm.warp(1_301);
+        _assertTrue(!hook.isPFTLStateFresh(POOL_ID), "stale past limit");
+        _expectBeforeSwapRevert(POOL_ID);
+
+        hook.updatePFTLState(POOL_ID, PFTL_STATE_HASH);
+        _assertTrue(hook.isPFTLStateFresh(POOL_ID), "fresh after update");
+        _assertEqBytes4(manager.beforeSwap(POOL_ID), NAVGuardHook.beforeSwap.selector, "swap after update");
+    }
+
     function testStaleStateRejectionWorks() public {
         vm.warp(1_301);
         _assertTrue(!hook.isPFTLStateFresh(POOL_ID), "stale state");
