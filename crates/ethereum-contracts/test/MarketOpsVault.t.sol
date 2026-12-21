@@ -83,6 +83,24 @@ contract MarketOpsVaultTest {
         _assertEq(vault.venue_reserve_balance(VENUE_ID), 0, "venue reserve");
     }
 
+    function testBuyAtExactDiscountLimit() public {
+        venue.setPriceUsdE8(475_000_000);
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
+        _fund(47_500_001);
+
+        _assertEq(vault.maxBuyPriceUsdE8(envelope.nav_floor_usd_e8), 475_000_000, "discount limit");
+
+        _expectExecuteRevert(envelope, _route(pending_id), 47_500_001, 10, 1_200);
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 0, "deployed remains zero");
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 47_500_001, "reserve remains");
+
+        uint256 received = vault.executeBuy(envelope, _route(pending_id), 47_500_000, 10, 1_200);
+        _assertEq(received, 10, "received");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 4_750_000_000, "deployed");
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 1, "remaining reserve");
+        _assertEq(reserve_token.balanceOf(address(venue)), 47_500_000, "venue balance");
+    }
+
     function testVaultRevertsAbovePriceLimit() public {
         venue.setPriceUsdE8(480_000_000);
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
