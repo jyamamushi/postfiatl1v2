@@ -83,6 +83,32 @@ contract MarketOpsVaultTest {
         _assertEq(vault.venue_reserve_balance(VENUE_ID), 0, "venue reserve");
     }
 
+    function testBuyDeadlineRollbackThenEquality() public {
+        venue.setPriceUsdE8(470_000_000);
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
+        _fund(47_000_000);
+        vm.warp(1_200);
+
+        try vault.executeBuy(envelope, _route(pending_id), 47_000_000, 10, 1_199) {
+            revert("expected expired deadline");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(MarketOpsVault.DeadlineExpired.selector, 1_200, 1_199);
+            require(keccak256(reason) == keccak256(expected), "wrong deadline error");
+        }
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 47_000_000, "reserve unchanged");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 0, "nothing deployed");
+        _assertEq(vault.last_execution_at_by_pending_id(pending_id), 0, "no execution");
+        _assertEq(reserve_token.balanceOf(address(venue)), 0, "venue unpaid");
+
+        uint256 received = vault.executeBuy(envelope, _route(pending_id), 47_000_000, 10, 1_200);
+
+        _assertEq(received, 10, "received");
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 0, "reserve spent");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 47e8, "deployed");
+        _assertEq(vault.last_execution_at_by_pending_id(pending_id), 1_200, "execution timestamp");
+        _assertEq(reserve_token.balanceOf(address(venue)), 47_000_000, "venue paid");
+    }
+
     function testVaultRevertsAbovePriceLimit() public {
         venue.setPriceUsdE8(480_000_000);
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
