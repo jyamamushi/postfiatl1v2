@@ -188,6 +188,11 @@ contract ERC20BridgeVaultL1 {
         );
     }
 
+    /// @notice Reports whether either commitment was consumed. This checks replay status only, not payment eligibility.
+    function withdrawalReplayBlocked(bytes32 withdrawal, bytes32 burn) external view returns (bool) {
+        return consumedWithdrawalIdCommitment[withdrawal] || consumedBurnTxIdCommitment[burn];
+    }
+
     function withdrawWithProof(bytes calldata publicValues, bytes calldata proofBytes)
         external
         nonReentrant

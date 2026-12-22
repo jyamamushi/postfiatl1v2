@@ -181,6 +181,34 @@ contract ERC20BridgeVaultL1Test {
         } catch {}
     }
 
+    function testReplayViewSeparatesBothCommitments() public {
+        bytes32 W = keccak256("l1-withdrawal");
+        bytes32 B = keccak256("l1-burn");
+        bytes32 F = keccak256("fresh");
+
+        require(!_replayBlocked(W, B), "initial pair blocked");
+        try vault.withdrawWithProof(bytes(""), bytes("")) {
+            revert("unfunded withdrawal accepted");
+        } catch {}
+        require(!_replayBlocked(W, B), "reverted withdrawal blocked");
+
+        _fundVaultThroughDeposit(1_000_000);
+        vault.withdrawWithProof(bytes(""), bytes(""));
+        require(_replayBlocked(W, B), "replay not blocked");
+        require(_replayBlocked(W, F), "withdrawal alone not blocked");
+        require(_replayBlocked(F, B), "burn alone not blocked");
+        require(!_replayBlocked(F, F), "fresh pair blocked");
+        require(!_replayBlocked(B, W), "commitment domains mixed");
+        require(vault.totalObligations() == 600_000, "withdrawal obligations mismatch");
+    }
+
+    function _replayBlocked(bytes32 withdrawal, bytes32 burn) private view returns (bool) {
+        (bool success, bytes memory data) = address(vault)
+            .staticcall(abi.encodeWithSignature("withdrawalReplayBlocked(bytes32,bytes32)", withdrawal, burn));
+        require(success && data.length == 32, "missing replay view");
+        return abi.decode(data, (bool));
+    }
+
     function _fundVaultThroughDeposit(uint256 amount) private {
         token.mint(address(this), amount);
         token.approve(address(vault), amount);
