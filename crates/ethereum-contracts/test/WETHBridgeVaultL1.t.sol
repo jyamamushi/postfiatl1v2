@@ -114,6 +114,21 @@ contract WETHBridgeVaultL1Test {
         require(token.balanceOf(address(vault)) == ONE_ETH_WEI, "remaining WETH");
     }
 
+    function testBackingWeiSeparatesDustFromObligations() public {
+        _assertBackingWei(0, 0);
+
+        _deposit(ONE_ETH_ATOMS + 1);
+        uint256 depositedWei = 1 ether + 1e9;
+        _assertBackingWei(depositedWei, depositedWei);
+
+        token.mint(address(vault), 7);
+        _assertBackingWei(depositedWei, depositedWei + 7);
+
+        vault.withdrawWithProof(bytes(""), bytes(""));
+        require(vault.totalObligations() == 1, "remaining atom");
+        _assertBackingWei(1e9, 1e9 + 7);
+    }
+
     function testMultipleNotesCanExceedOldWeiU64Ceiling() public {
         uint256 twentyEthAtoms = 20 * ONE_ETH_ATOMS;
         _deposit(twentyEthAtoms);
@@ -153,6 +168,15 @@ contract WETHBridgeVaultL1Test {
         try vault.withdrawWithProof(bytes(""), bytes("")) {
             revert("withdrawal replay accepted");
         } catch {}
+    }
+
+    function _assertBackingWei(uint256 expectedRequired, uint256 expectedHeld) private view {
+        (bool success, bytes memory data) = address(vault).staticcall(abi.encodeWithSignature("backingWei()"));
+        require(success, "backingWei call failed");
+        require(data.length == 64, "backingWei return length");
+        (uint256 requiredWei, uint256 heldWei) = abi.decode(data, (uint256, uint256));
+        require(requiredWei == expectedRequired, "required wei");
+        require(heldWei == expectedHeld, "held wei");
     }
 
     function _deposit(uint256 atoms) private {
