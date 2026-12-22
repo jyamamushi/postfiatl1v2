@@ -75,6 +75,38 @@ contract PFTLBridgeAdapterTest {
         );
     }
 
+    function testPauseMasksAndRestoresAcceptedCaps() public {
+        vm.warp(1_000);
+        bytes32 pending_id = adapter.submitEnvelope(_envelope(1, 1_100, 1_600, 950), ENVELOPE_HASH);
+
+        vm.warp(1_100);
+        adapter.finalizeEnvelope(pending_id);
+        _assertTrue(adapter.isEnvelopeExecutable(pending_id), "executable before pause");
+        _assertEq(adapter.reserveDeployCapUsdE8(pending_id), 25_875e8, "reserve cap before pause");
+        _assertEq(adapter.mintCapAtoms(pending_id), 8_300, "mint cap before pause");
+
+        adapter.setPaused(true);
+        _assertTrue(!adapter.isEnvelopeExecutable(pending_id), "not executable while paused");
+        _assertEq(adapter.reserveDeployCapUsdE8(pending_id), 0, "masked reserve cap");
+        _assertEq(adapter.mintCapAtoms(pending_id), 0, "masked mint cap");
+        _assertEq(
+            uint256(adapter.getEnvelopeStatus(pending_id)),
+            uint256(PFTLBridgeAdapter.EnvelopeStatus.Accepted),
+            "accepted status while paused"
+        );
+        _assertEq(
+            adapter.accepted_envelope_by_asset_epoch(adapter.assetEpochKey(ASSET_ID, 1)),
+            pending_id,
+            "accepted index while paused"
+        );
+
+        vm.warp(1_200);
+        adapter.setPaused(false);
+        _assertTrue(adapter.isEnvelopeExecutable(pending_id), "executable after unpause");
+        _assertEq(adapter.reserveDeployCapUsdE8(pending_id), 25_875e8, "restored reserve cap");
+        _assertEq(adapter.mintCapAtoms(pending_id), 8_300, "restored mint cap");
+    }
+
     function testStaleDataWindowRejected() public {
         vm.warp(1_000);
         MarketOpsEnvelope memory envelope = _envelope(1, 1_100, 1_600, 900);
