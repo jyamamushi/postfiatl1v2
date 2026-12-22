@@ -191,6 +191,39 @@ contract MintControllerTest {
         _assertEq(controller.settlement_verifier_code_hash(), address(replacement).codehash, "rotated code hash");
     }
 
+    function testCancellationClearsVerifierAndRestartsDelay() public {
+        IMintSettlementVerifier replacement = new MintMockSettlementVerifier();
+        bytes32 code_hash = address(replacement).codehash;
+
+        vm.warp(1_000);
+        controller.scheduleSettlementVerifierRotation(replacement, code_hash);
+        _assertEq(controller.pending_settlement_verifier_code_hash(), code_hash, "pending code hash");
+        uint64 first_activation = controller.pending_settlement_verifier_activates_at();
+
+        vm.warp(1_001);
+        controller.cancelSettlementVerifierRotation();
+        _assertEq(address(controller.pending_settlement_verifier()), address(0), "pending verifier");
+        _assertEq(controller.pending_settlement_verifier_code_hash(), bytes32(0), "stale pending code hash");
+        _assertEq(controller.pending_settlement_verifier_activates_at(), 0, "pending activation");
+        _assertEq(address(controller.settlement_verifier()), address(settlement_verifier), "active verifier");
+
+        controller.scheduleSettlementVerifierRotation(replacement, code_hash);
+        _assertEq(controller.pending_settlement_verifier_activates_at(), first_activation + 1, "restarted delay");
+        vm.warp(first_activation);
+        try controller.activateSettlementVerifierRotation() {
+            revert("activated at cancelled deadline");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(
+                MintController.SettlementVerifierRotationNotReady.selector, first_activation, first_activation + 1
+            );
+            _assertEq(keccak256(reason), keccak256(expected), "expected timelock rejection");
+        }
+
+        vm.warp(first_activation + 1);
+        controller.activateSettlementVerifierRotation();
+        _assertEq(address(controller.settlement_verifier()), address(replacement), "rotated verifier");
+    }
+
     function testReleaseMintRevertsWithoutSettlement() public {
         (MarketOpsEnvelope memory envelope,) = _acceptedEnvelope(1, 8_300);
         bytes32 escrow_id = controller.requestMint(envelope, 100);
