@@ -437,6 +437,19 @@ contract ERC20BridgeVault {
         return record.status == WithdrawalStatus.Accepted;
     }
 
+    /// @notice Returns the funding gap for a single Accepted withdrawal, or zero for any other status.
+    /// @dev Uses the current vault balance without reserving tokens for this or any other claim.
+    function withdrawalLiquidityShortfall(bytes32 pending_id) external view returns (uint256) {
+        PendingWithdrawal storage record = withdrawals[pending_id];
+        if (record.status != WithdrawalStatus.Accepted) {
+            return 0;
+        }
+
+        uint256 amount = record.packet.amount;
+        uint256 available = token.balanceOf(address(this));
+        return amount > available ? amount - available : 0;
+    }
+
     function depositId(address depositor, uint256 amount, bytes32 pftl_recipient_hash, bytes32 nonce)
         public
         view
