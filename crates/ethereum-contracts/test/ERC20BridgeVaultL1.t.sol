@@ -12,6 +12,12 @@ contract L1MockToken is IERC20BridgeTokenV2 {
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
 
+    bool private shortCredit;
+
+    function setShortCredit(bool enabled) external {
+        shortCredit = enabled;
+    }
+
     function mint(address to, uint256 amount) external {
         balanceOf[to] += amount;
     }
@@ -23,7 +29,7 @@ contract L1MockToken is IERC20BridgeTokenV2 {
 
     function transfer(address to, uint256 amount) external returns (bool) {
         balanceOf[msg.sender] -= amount;
-        balanceOf[to] += amount;
+        balanceOf[to] += shortCredit ? amount - 1 : amount;
         return true;
     }
 
@@ -171,6 +177,35 @@ contract ERC20BridgeVaultL1Test {
         require(token.balanceOf(address(vault)) == 1_000_000 - WITHDRAW_AMOUNT, "vault delta mismatch");
         require(vault.totalObligations() == 1_000_000 - WITHDRAW_AMOUNT, "withdrawal obligations mismatch");
         require(WITHDRAW_RECIPIENT != address(this), "withdrawal recipient must differ from depositor");
+    }
+
+    function testShortCreditRollsBackBothCommitments() public {
+        _fundVaultThroughDeposit(1_000_000);
+        bytes32 withdrawal = keccak256("l1-withdrawal");
+        bytes32 burn = keccak256("l1-burn");
+
+        token.setShortCredit(true);
+        try vault.withdrawWithProof(bytes(""), bytes("")) {
+            revert("short credit accepted");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(
+                ERC20BridgeVaultL1.UnexpectedTokenBalanceDelta.selector, WITHDRAW_AMOUNT, 399_999
+            );
+            require(keccak256(reason) == keccak256(expected), "wrong short-credit error");
+        }
+        require(vault.totalObligations() == 1_000_000, "obligations not restored");
+        require(token.balanceOf(address(vault)) == 1_000_000, "vault debit not reverted");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == 0, "recipient credit not reverted");
+        require(!vault.consumedWithdrawalIdCommitment(withdrawal), "withdrawal consumed on revert");
+        require(!vault.consumedBurnTxIdCommitment(burn), "burn consumed on revert");
+
+        token.setShortCredit(false);
+        vault.withdrawWithProof(bytes(""), bytes(""));
+        require(vault.totalObligations() == 600_000, "retry obligations mismatch");
+        require(token.balanceOf(address(vault)) == 600_000, "retry vault balance mismatch");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == WITHDRAW_AMOUNT, "retry recipient balance mismatch");
+        require(vault.consumedWithdrawalIdCommitment(withdrawal), "retry did not consume withdrawal");
+        require(vault.consumedBurnTxIdCommitment(burn), "retry did not consume burn");
     }
 
     function testWithdrawalReplayRevertsNegativeTest() public {
