@@ -70,6 +70,32 @@ contract MarketOpsVaultTest {
         vault.setVenue(VENUE_ID, address(venue));
     }
 
+    function testQuoteRoundsUpAndAppliesDiscount() public view {
+        _assertQuote(14_250_000, 5e8, 475_000_000, true);
+        _assertQuote(14_250_001, 5e8, 475_000_034, false);
+        _assertQuote(14_250_001, 6e8, 475_000_034, true);
+        _assertInvalidQuote(0, 1);
+        _assertInvalidQuote(1, 0);
+    }
+
+    function _quote(uint256 amount, uint256 received, uint256 nav) private view returns (bool, bytes memory) {
+        return address(vault)
+            .staticcall(abi.encodeWithSignature("quoteExecutionPrice(uint256,uint256,uint256)", amount, received, nav));
+    }
+
+    function _assertQuote(uint256 amount, uint256 nav, uint256 expected_price, bool expected_within) private view {
+        (bool ok, bytes memory result) = _quote(amount, 3, nav);
+        require(ok && result.length == 64, "missing or malformed quote");
+        (uint256 price, bool within_limit) = abi.decode(result, (uint256, bool));
+        _assertEq(price, expected_price, "rounded price");
+        require(within_limit == expected_within, "discounted limit");
+    }
+
+    function _assertInvalidQuote(uint256 amount, uint256 received) private view {
+        (bool ok, bytes memory result) = _quote(amount, received, 5e8);
+        require(!ok && result.length == 4 && bytes4(result) == MarketOpsVault.InvalidAmount.selector, "InvalidAmount");
+    }
+
     function testVaultBuysBelowPriceLimit() public {
         venue.setPriceUsdE8(470_000_000);
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);

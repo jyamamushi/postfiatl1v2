@@ -227,6 +227,20 @@ contract MarketOpsVault {
         );
     }
 
+    /// @notice Quotes the rounded-up execution price against the discounted NAV floor.
+    /// @dev Checks only the price limit, not whether the trade is eligible for execution.
+    function quoteExecutionPrice(uint256 amount, uint256 received, uint256 nav_floor_usd_e8)
+        external
+        view
+        returns (uint256 price_usd_e8, bool within_limit)
+    {
+        if (amount == 0 || received == 0) {
+            revert InvalidAmount();
+        }
+        price_usd_e8 = _ceilDiv(amount * RESERVE_TOKEN_TO_USD_E8, received);
+        within_limit = price_usd_e8 <= maxBuyPriceUsdE8(nav_floor_usd_e8);
+    }
+
     function maxBuyPriceUsdE8(uint256 nav_floor_usd_e8) public view returns (uint256) {
         return nav_floor_usd_e8 * (BPS - support_discount_bps) / BPS;
     }
