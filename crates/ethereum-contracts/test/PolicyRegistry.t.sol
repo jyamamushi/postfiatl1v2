@@ -61,6 +61,26 @@ contract PolicyRegistryTest {
         _expectRevertDeactivate(policy_id, 40);
     }
 
+    function testRejectDeactivationAtActivationThenAllowOneEpoch() public {
+        bytes32 policy_id = _registerPolicy(10, 0);
+
+        try registry.deactivatePolicy(policy_id, 10) {
+            revert("empty interval");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(PolicyRegistry.InvalidDeactivationEpoch.selector, 10, 10);
+            _assertEq(keccak256(reason), keccak256(expected), "wrong deactivation error");
+        }
+        _assertEq64(registry.getPolicy(policy_id).deactivation_epoch, 0, "unchanged after rejection");
+        _assertTrue(registry.isEnvelopeAccepted(_envelope(11)), "still accepted after rejection");
+
+        registry.deactivatePolicy(policy_id, 11);
+        _assertEq64(registry.getPolicy(policy_id).deactivation_epoch, 11, "retry stored");
+        _assertTrue(registry.isPolicyActive(policy_id, 10), "active at activation");
+        _assertTrue(registry.isEnvelopeAccepted(_envelope(10)), "accepted at activation");
+        _assertTrue(!registry.isPolicyActive(policy_id, 11), "inactive at deactivation");
+        _assertTrue(!registry.isEnvelopeAccepted(_envelope(11)), "rejected at deactivation");
+    }
+
     function testRegisterPolicyWithInitialDeactivation() public {
         bytes32 policy_id = _registerPolicy(10, 20);
         _assertTrue(registry.isPolicyActive(policy_id, 19), "active before initial deactivation");
