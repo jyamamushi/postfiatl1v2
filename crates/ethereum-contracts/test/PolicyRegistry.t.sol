@@ -47,6 +47,40 @@ contract PolicyRegistryTest {
         _assertTrue(!registry.isEnvelopeAccepted(envelope), "wrong parameter rejected");
     }
 
+    function testVenuePagesClampWithoutOverflow() public {
+        uint256 max = type(uint256).max;
+        _assertEq(_venuePage(0, max).length, 0, "empty registry");
+
+        for (uint256 i = 0; i < 3; ++i) {
+            bytes32 venue_id = bytes32(uint256(VENUE_ID) + i);
+            registry.registerPolicy(
+                PROGRAM_ID, POLICY_HASH, PARAMETER_HASH, venue_id, POOL_CONFIG_HASH, HOOK_CODE_HASH, 10, 0
+            );
+        }
+
+        bytes32[] memory page = _venuePage(0, 2);
+        _assertEq(page.length, 2, "limited page length");
+        _assertEq(page[0], VENUE_ID, "first venue");
+        _assertEq(page[1], bytes32(uint256(VENUE_ID) + 1), "second venue");
+
+        page = _venuePage(1, max);
+        _assertEq(page.length, 2, "clamped page length");
+        _assertEq(page[0], bytes32(uint256(VENUE_ID) + 1), "second venue after offset");
+        _assertEq(page[1], bytes32(uint256(VENUE_ID) + 2), "third venue");
+
+        _assertEq(_venuePage(0, 0).length, 0, "zero limit");
+        _assertEq(_venuePage(3, max).length, 0, "offset at end");
+        _assertEq(_venuePage(max, max).length, 0, "offset past end");
+        _assertEq(registry.eligibleVenueCount(), 3, "venue count unchanged");
+    }
+
+    function _venuePage(uint256 offset, uint256 limit) private view returns (bytes32[] memory) {
+        (bool ok, bytes memory data) =
+            address(registry).staticcall(abi.encodeWithSignature("eligibleVenuePage(uint256,uint256)", offset, limit));
+        _assertTrue(ok, "eligibleVenuePage call failed");
+        return abi.decode(data, (bytes32[]));
+    }
+
     function testDeactivationStopsFutureAcceptance() public {
         bytes32 policy_id = _registerPolicy(10, 0);
 
