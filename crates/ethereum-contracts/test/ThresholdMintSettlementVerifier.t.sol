@@ -14,6 +14,7 @@ interface ThresholdMintVm {
     function addr(uint256 private_key) external returns (address);
     function sign(uint256 private_key, bytes32 digest) external returns (uint8 v, bytes32 r, bytes32 s);
     function expectRevert() external;
+    function expectRevert(bytes calldata revert_data) external;
 }
 
 contract ThresholdMintSettlementVerifierTest {
@@ -88,6 +89,49 @@ contract ThresholdMintSettlementVerifierTest {
 
         vm.expectRevert();
         verifier.submitSettlementCertificate(certificate, _signatures(digest, 3));
+    }
+
+    function testCertificationSurvivesReleaseAndDuplicate() public {
+        bytes32 escrow_id = controller.requestMint(envelope, 100);
+        ThresholdMintSettlementVerifier.SettlementCertificate memory certificate = _certificate(escrow_id);
+        bytes32 id = verifier.settlementId(certificate);
+        bytes32 digest = verifier.certificateDigest(certificate);
+        require(!_isCertified(id), "certified before submission");
+
+        vm.expectRevert(abi.encodeWithSelector(ThresholdMintSettlementVerifier.InvalidSignatureCount.selector, 2, 3));
+        verifier.submitSettlementCertificate(certificate, _signatures(digest, 2));
+        require(!_isCertified(id), "certified below quorum");
+
+        bytes[] memory signatures = _signatures(digest, 3);
+        require(verifier.submitSettlementCertificate(certificate, signatures) == id, "wrong settlement id");
+        require(_isCertified(id), "not certified at quorum");
+
+        vm.expectRevert(abi.encodeWithSelector(ThresholdMintSettlementVerifier.SettlementAlreadyCertified.selector, id));
+        verifier.submitSettlementCertificate(certificate, signatures);
+        require(_isCertified(id), "duplicate cleared certification");
+
+        controller.releaseMint(
+            envelope,
+            escrow_id,
+            MintController.SettlementProof({
+                recipient: address(this),
+                settled_proceeds_usd_e8: 100,
+                locked_liquidity_usd_e8: 0,
+                proceeds_settled: true,
+                liquidity_locked: false,
+                proof_hash: id
+            })
+        );
+        _assertEq(token.balanceOf(address(this)), 100, "released balance");
+        require(_isCertified(id), "release cleared certification");
+        require(!_isCertified(bytes32(0)), "zero hash certified");
+    }
+
+    function _isCertified(bytes32 id) private view returns (bool) {
+        (bool success, bytes memory data) =
+            address(verifier).staticcall(abi.encodeWithSignature("isSettlementCertified(bytes32)", id));
+        require(success && data.length == 32, "missing certification view");
+        return abi.decode(data, (bool));
     }
 
     function testUnderQuorumDuplicateRejectedReceiptAndTamperingCannotRelease() public {

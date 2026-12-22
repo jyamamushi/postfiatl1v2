@@ -168,6 +168,11 @@ contract ThresholdMintSettlementVerifier is IMintSettlementVerifier {
         );
     }
 
+    /// @notice Reports certification only, not whether the mint is eligible for release.
+    function isSettlementCertified(bytes32 proof_hash) external view returns (bool) {
+        return settlements[proof_hash].amount_atoms != 0;
+    }
+
     function verifiedSettlement(
         bytes32 pending_id,
         bytes32 escrow_id,
