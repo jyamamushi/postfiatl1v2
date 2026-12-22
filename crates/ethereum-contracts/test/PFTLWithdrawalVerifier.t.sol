@@ -56,6 +56,31 @@ contract PFTLWithdrawalVerifierTest {
         _assertTrue(verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "accepted");
     }
 
+    function testSignerRemovalRollsBackBelowThreshold() public {
+        address third = vm.addr(SIGNER_THREE_KEY);
+        address second = vm.addr(SIGNER_TWO_KEY);
+        verifier.setSigner(third, false);
+        verifier.setSigner(third, false);
+        _assertTrue(!verifier.is_signer(third), "third signer removed");
+        _assertEq(verifier.signer_count(), 2, "idempotent removal");
+
+        try verifier.setSigner(second, false) {
+            revert("quorum lost");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(PFTLWithdrawalVerifier.InvalidThreshold.selector, 2, 1);
+            _assertEq(keccak256(reason), keccak256(expected), "wrong threshold error");
+        }
+        _assertTrue(verifier.is_signer(second), "second signer retained");
+        _assertEq(verifier.threshold(), 2, "threshold unchanged");
+        _assertEq(verifier.signer_count(), 2, "signer count restored");
+
+        vm.warp(1_000);
+        bytes32 pending_id = _submitValidProof();
+        vm.warp(1_100);
+        verifier.finalizeProof(pending_id);
+        _assertTrue(verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "accepted after rollback");
+    }
+
     function testChallengedProofFreezesAndNeverAuthorizes() public {
         vm.warp(1_000);
         bytes32 pending_id = _submitValidProof();
