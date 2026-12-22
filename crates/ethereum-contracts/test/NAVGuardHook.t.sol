@@ -100,6 +100,53 @@ contract NAVGuardHookTest {
         _assertEqUint64(observation.sequence, 2, "remove sequence");
     }
 
+    function testManualCheckpointPreservesAutomaticCadence() public {
+        hook = new NAVGuardHook(address(manager), address(this), 4, 4, 3, 300);
+        manager.setHook(hook);
+        vm.warp(1_000);
+        hook.registerPool(POOL_ID, POOL_CONFIG_HASH);
+        hook.updatePFTLState(POOL_ID, PFTL_STATE_HASH);
+
+        _assertEqUint(_countdown(bytes32(uint256(0xdef))), 0, "unknown pool");
+        _assertEqUint(_countdown(POOL_ID), 3, "initial interval");
+
+        NAVGuardHook.SwapObservationInput memory swap = NAVGuardHook.SwapObservationInput({
+            pool_id: POOL_ID,
+            price_usd_e8: 475_000_000,
+            zero_for_one: true,
+            volume_usd_e8: 10_000e8,
+            fee_bps: 30,
+            liquidity: 1_000_000,
+            amount0_delta: -100,
+            amount1_delta: 475
+        });
+        manager.afterSwap(swap);
+        _assertEqUint(_countdown(POOL_ID), 2, "after swap");
+
+        hook.checkpoint(POOL_ID);
+        _assertEqUint(hook.poolState(POOL_ID).checkpoint_count, 1, "manual checkpoint");
+        _assertEqUint(_countdown(POOL_ID), 2, "after manual checkpoint");
+
+        manager.afterAddLiquidity(
+            NAVGuardHook.DepthObservationInput({
+                pool_id: POOL_ID, liquidity_delta: 1_000, liquidity_after: 101_000, depth_usd_e8: 500_000e8
+            })
+        );
+        _assertEqUint(_countdown(POOL_ID), 1, "after liquidity");
+
+        manager.afterSwap(swap);
+        _assertEqUint(_countdown(POOL_ID), 3, "next interval");
+        _assertEqUint(hook.poolState(POOL_ID).checkpoint_count, 2, "automatic checkpoint");
+    }
+
+    function _countdown(bytes32 pool_id) private view returns (uint256) {
+        (bool success, bytes memory data) =
+            address(hook).staticcall(abi.encodeWithSignature("observationsUntilCheckpoint(bytes32)", pool_id));
+        _assertTrue(success, "countdown call failed");
+        _assertEqUint(data.length, 32, "countdown return length");
+        return abi.decode(data, (uint256));
+    }
+
     function testStaleStateRejectionWorks() public {
         vm.warp(1_301);
         _assertTrue(!hook.isPFTLStateFresh(POOL_ID), "stale state");
