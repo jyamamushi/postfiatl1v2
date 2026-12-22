@@ -81,6 +81,36 @@ contract MintControllerTest {
         _assertEq(controller.released_mint_atoms_by_pending_id(pending_id), 0, "released");
     }
 
+    function testEscrowViewIsolatesEpochsAfterRelease() public {
+        vm.warp(1_000);
+        MarketOpsEnvelope memory first = _envelope(1, 1_100, 1_600, 950, 8_300);
+        MarketOpsEnvelope memory second = _envelope(2, 1_100, 1_600, 950, 8_300);
+        bytes32 first_id = adapter.submitEnvelope(first, ENVELOPE_HASH);
+        bytes32 second_id = adapter.submitEnvelope(second, ENVELOPE_HASH);
+        vm.warp(1_100);
+        adapter.finalizeEnvelope(first_id);
+        adapter.finalizeEnvelope(second_id);
+
+        _assertEq(_pendingEscrowAtoms(bytes32(0)), 0, "unknown id");
+        _assertEq(_pendingEscrowAtoms(first_id), 0, "empty first epoch");
+        _assertEq(_pendingEscrowAtoms(second_id), 0, "empty second epoch");
+
+        bytes32 escrow_id = controller.requestMint(first, 100);
+        controller.requestMint(second, 70);
+        _assertEq(_pendingEscrowAtoms(first_id), 100, "first escrow");
+        _assertEq(_pendingEscrowAtoms(second_id), 70, "second escrow");
+        _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), 170, "combined escrow");
+
+        _attest(first_id, escrow_id, bytes32(uint256(0x5555)), 500e8, 0);
+        controller.releaseMint(first, escrow_id, _settledProof(500e8));
+        _assertEq(_pendingEscrowAtoms(first_id), 0, "first released");
+        _assertEq(_pendingEscrowAtoms(second_id), 70, "second unchanged");
+        _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), 70, "remaining escrow");
+
+        vm.warp(1_601);
+        _assertEq(_pendingEscrowAtoms(second_id), 70, "second still escrowed after expiry");
+    }
+
     function testRequestMintRespectsCap() public {
         (MarketOpsEnvelope memory envelope,) = _acceptedEnvelope(1, 50);
 
@@ -247,6 +277,14 @@ contract MintControllerTest {
         );
 
         _assertEq(asset.balanceOf(address(this)), 100, "released against locked liquidity");
+    }
+
+    function _pendingEscrowAtoms(bytes32 pending_id) private view returns (uint256) {
+        (bool success, bytes memory data) =
+            address(controller).staticcall(abi.encodeWithSignature("pendingEscrowAtoms(bytes32)", pending_id));
+        _assertTrue(success, "pendingEscrowAtoms call failed");
+        _assertEq(data.length, 32, "pendingEscrowAtoms return length");
+        return abi.decode(data, (uint256));
     }
 
     function _acceptedEnvelope(uint64 epoch, uint256 max_mint_atoms)

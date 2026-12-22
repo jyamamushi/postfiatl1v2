@@ -356,6 +356,11 @@ contract MintController {
         _emitMintEscrowReleased(escrow_id, pending_id, escrow, proof.proof_hash, verified);
     }
 
+    /// @notice Unreleased escrow for this envelope, even after expiry. This is not mint headroom.
+    function pendingEscrowAtoms(bytes32 pending_id) external view returns (uint256) {
+        return requested_mint_atoms_by_pending_id[pending_id] - released_mint_atoms_by_pending_id[pending_id];
+    }
+
     function getEscrow(bytes32 escrow_id) external view returns (MintEscrow memory) {
         return escrows[escrow_id];
     }
