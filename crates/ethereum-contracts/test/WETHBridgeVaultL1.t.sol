@@ -114,6 +114,34 @@ contract WETHBridgeVaultL1Test {
         require(token.balanceOf(address(vault)) == ONE_ETH_WEI, "remaining WETH");
     }
 
+    function testPausedProofPreservesBackingAndRetries() public {
+        bytes32 withdrawal = keccak256("pfeth-withdrawal");
+        bytes32 burn = keccak256("pfeth-burn");
+        _deposit(ONE_ETH_ATOMS);
+        vault.setPaused(true);
+
+        for (uint256 i = 0; i < 2; ++i) {
+            try vault.withdrawWithProof(bytes(""), bytes("")) {
+                revert("paused withdrawal accepted");
+            } catch (bytes memory reason) {
+                require(reason.length == 4 && bytes4(reason) == WETHBridgeVaultL1.VaultPaused.selector, "wrong error");
+            }
+            require(vault.totalObligations() == ONE_ETH_ATOMS, "paused obligations");
+            require(token.balanceOf(address(vault)) == ONE_ETH_WEI, "paused backing");
+            require(token.balanceOf(WITHDRAW_RECIPIENT) == 0, "paused payout");
+            require(!vault.consumedWithdrawalIdCommitment(withdrawal), "paused withdrawal consumed");
+            require(!vault.consumedBurnTxIdCommitment(burn), "paused burn consumed");
+        }
+
+        vault.setPaused(false);
+        vault.withdrawWithProof(bytes(""), bytes(""));
+        require(vault.totalObligations() == 0, "remaining obligations");
+        require(token.balanceOf(address(vault)) == 0, "remaining backing");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == ONE_ETH_WEI, "retry payout");
+        require(vault.consumedWithdrawalIdCommitment(withdrawal), "withdrawal not consumed");
+        require(vault.consumedBurnTxIdCommitment(burn), "burn not consumed");
+    }
+
     function testMultipleNotesCanExceedOldWeiU64Ceiling() public {
         uint256 twentyEthAtoms = 20 * ONE_ETH_ATOMS;
         _deposit(twentyEthAtoms);
