@@ -75,6 +75,31 @@ contract PFTLBridgeAdapterTest {
         );
     }
 
+    function testStaleEpochDoesNotReserveEarlierSlot() public {
+        vm.warp(1_000);
+        bytes32 pending_id = adapter.submitEnvelope(_envelope(2, 1_100, 1_600, 950), ENVELOPE_HASH);
+
+        try adapter.submitEnvelope(_envelope(1, 1_100, 1_600, 950), OTHER_ENVELOPE_HASH) {
+            revert("stale epoch accepted");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(PFTLBridgeAdapter.StaleEpoch.selector, ASSET_ID, 1, 2);
+            _assertEq(keccak256(reason), keccak256(expected), "stale epoch error");
+        }
+
+        bytes32 stale_key = adapter.assetEpochKey(ASSET_ID, 1);
+        _assertEq(adapter.envelope_hash_commitment_by_asset_epoch(stale_key), bytes32(0), "stale commitment");
+        _assertEq(adapter.accepted_envelope_by_asset_epoch(stale_key), bytes32(0), "stale accepted index");
+        _assertEq(adapter.latest_epoch_by_asset(ASSET_ID), 2, "latest epoch");
+        _assertTrue(!adapter.paused(), "stale epoch does not pause");
+
+        vm.warp(1_100);
+        adapter.finalizeEnvelope(pending_id);
+        _assertTrue(adapter.isEnvelopeExecutable(pending_id), "epoch 2 executable");
+        _assertEq(
+            adapter.accepted_envelope_by_asset_epoch(adapter.assetEpochKey(ASSET_ID, 2)), pending_id, "accepted index"
+        );
+    }
+
     function testStaleDataWindowRejected() public {
         vm.warp(1_000);
         MarketOpsEnvelope memory envelope = _envelope(1, 1_100, 1_600, 900);
