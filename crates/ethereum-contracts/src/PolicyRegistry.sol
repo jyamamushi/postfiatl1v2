@@ -186,6 +186,22 @@ contract PolicyRegistry {
         return eligible_venue_ids[index];
     }
 
+    /// @notice Returns up to `limit` eligible venue IDs in registration order, starting at `offset`.
+    function eligibleVenuePage(uint256 offset, uint256 limit) external view returns (bytes32[] memory) {
+        uint256 length = eligible_venue_ids.length;
+        if (limit == 0 || offset >= length) {
+            return new bytes32[](0);
+        }
+
+        uint256 remaining = length - offset;
+        uint256 count = limit < remaining ? limit : remaining;
+        bytes32[] memory page = new bytes32[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            page[i] = eligible_venue_ids[offset + i];
+        }
+        return page;
+    }
+
     function policyIdForEnvelope(MarketOpsEnvelope calldata envelope) public pure returns (bytes32) {
         return policyIdForFields(
             envelope.program_id,
