@@ -70,6 +70,96 @@ contract MarketOpsVaultTest {
         vault.setVenue(VENUE_ID, address(venue));
     }
 
+    function testVenueTopUpsAccumulate() public {
+        bytes32 other_venue_id = bytes32(uint256(0x40));
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 0, "initial reserve");
+        _assertEq(reserve_token.balanceOf(address(vault)), 0, "initial vault balance");
+        _assertEq(vault.venue_reserve_balance(other_venue_id), 0, "initial other reserve");
+
+        _fund(31);
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 31, "first deposit");
+        _assertEq(reserve_token.balanceOf(address(vault)), 31, "vault after first deposit");
+        _assertEq(vault.venue_reserve_balance(other_venue_id), 0, "other reserve after first deposit");
+
+        _fund(11);
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 42, "accumulated reserve");
+        _assertEq(reserve_token.balanceOf(address(vault)), 42, "vault after top-up");
+        _assertEq(vault.venue_reserve_balance(other_venue_id), 0, "other reserve after top-up");
+    }
+
+    function testQuoteRoundsUpAndAppliesDiscount() public view {
+        _assertQuote(14_250_000, 5e8, 475_000_000, true);
+        _assertQuote(14_250_001, 5e8, 475_000_034, false);
+        _assertQuote(14_250_001, 6e8, 475_000_034, true);
+        _assertInvalidQuote(0, 1);
+        _assertInvalidQuote(1, 0);
+    }
+
+    function _quote(uint256 amount, uint256 received, uint256 nav) private view returns (bool, bytes memory) {
+        return address(vault)
+            .staticcall(abi.encodeWithSignature("quoteExecutionPrice(uint256,uint256,uint256)", amount, received, nav));
+    }
+
+    function _assertQuote(uint256 amount, uint256 nav, uint256 expected_price, bool expected_within) private view {
+        (bool ok, bytes memory result) = _quote(amount, 3, nav);
+        require(ok && result.length == 64, "missing or malformed quote");
+        (uint256 price, bool within_limit) = abi.decode(result, (uint256, bool));
+        _assertEq(price, expected_price, "rounded price");
+        require(within_limit == expected_within, "discounted limit");
+    }
+
+    function _assertInvalidQuote(uint256 amount, uint256 received) private view {
+        (bool ok, bytes memory result) = _quote(amount, received, 5e8);
+        require(!ok && result.length == 4 && bytes4(result) == MarketOpsVault.InvalidAmount.selector, "InvalidAmount");
+    }
+
+    function testQuotePauseBudgetConservation() public {
+        venue.setPriceUsdE8(475_000_000);
+        (MarketOpsEnvelope memory envelope, bytes32 id) = _acceptedEnvelope(1, 50e8, 0);
+        _fund(47_500_001);
+        _assertEq(envelope.nav_floor_usd_e8, 5e8, "NAV floor");
+        _assertEq(vault.remainingReserveDeployUsdE8(id), 50e8, "initial cap");
+        (uint256 price, bool allowed) = vault.quoteExecutionPrice(47_500_000, 10, envelope.nav_floor_usd_e8);
+        _assertEq(price, 475_000_000, "exact quote");
+        require(allowed, "limit price rejected");
+
+        adapter.setPaused(true);
+        _assertEq(vault.remainingReserveDeployUsdE8(id), 0, "paused cap");
+        try vault.executeBuy(envelope, _route(id), 47_500_000, 10, 1_200) {
+            revert("paused buy succeeded");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(MarketOpsVault.EnvelopeNotExecutable.selector, id);
+            require(keccak256(reason) == keccak256(expected), "wrong pause error");
+        }
+        _assertAccounting(id, 47_500_001, 0, 0);
+        adapter.setPaused(false);
+        _assertEq(vault.remainingReserveDeployUsdE8(id), 50e8, "restored cap");
+
+        (price, allowed) = vault.quoteExecutionPrice(47_500_001, 10, envelope.nav_floor_usd_e8);
+        _assertEq(price, 475_000_010, "one extra input unit");
+        require(!allowed, "above-limit quote accepted");
+        try vault.executeBuy(envelope, _route(id), 47_500_001, 10, 1_200) {
+            revert("above-limit buy succeeded");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(MarketOpsVault.PriceAboveLimit.selector, price, 475_000_000);
+            require(keccak256(reason) == keccak256(expected), "wrong price error");
+        }
+        _assertAccounting(id, 47_500_001, 0, 0);
+        _assertEq(reserve_token.balanceOf(address(vault)), 47_500_001, "vault balance unchanged");
+        _assertEq(reserve_token.balanceOf(address(venue)), 0, "venue unpaid");
+        _assertEq(vault.remainingReserveDeployUsdE8(id), 50e8, "cap unchanged");
+
+        uint256 received = vault.executeBuy(envelope, _route(id), 47_500_000, 10, 1_200);
+        _assertEq(received, 10, "exact buy");
+        _assertAccounting(id, 1, 4_750_000_000, 1_100);
+        _assertEq(reserve_token.balanceOf(address(vault)), 1, "one reserve unit left");
+        _assertEq(vault.remainingReserveDeployUsdE8(id), 250_000_000, "remaining headroom");
+
+        vm.warp(envelope.expires_at + 1);
+        _assertEq(vault.remainingReserveDeployUsdE8(id), 0, "expired cap");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(id), 4_750_000_000, "deployed after expiry");
+    }
+
     function testVaultBuysBelowPriceLimit() public {
         venue.setPriceUsdE8(470_000_000);
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
@@ -81,6 +171,79 @@ contract MarketOpsVaultTest {
         _assertEq(reserve_token.balanceOf(address(venue)), 47_000_000, "venue reserve");
         _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 47e8, "deployed");
         _assertEq(vault.venue_reserve_balance(VENUE_ID), 0, "venue reserve");
+    }
+
+    function testBuyResumesAtCooldownBoundary() public {
+        venue.setPriceUsdE8(470_000_000);
+        (MarketOpsEnvelope memory envelope, bytes32 id) = _acceptedEnvelope(1, 100_000e8, 60);
+        MarketOpsVault.BuyRoute memory route = _route(id);
+        _fund(94_000_000);
+
+        require(vault.executeBuy(envelope, route, 47_000_000, 10, 1_200) == 10, "first buy");
+        _assertAccounting(id, 47_000_000, 47e8, 1_100);
+
+        vm.warp(1_159);
+        try vault.executeBuy(envelope, route, 47_000_000, 10, 1_200) {
+            revert("buy before cooldown elapsed");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(MarketOpsVault.CooldownActive.selector, id, 1_159, 1_160);
+            require(keccak256(reason) == keccak256(expected), "wrong cooldown error");
+        }
+        _assertAccounting(id, 47_000_000, 47e8, 1_100);
+
+        vm.warp(1_160);
+        require(vault.executeBuy(envelope, route, 47_000_000, 10, 1_200) == 10, "boundary buy");
+        _assertAccounting(id, 0, 94e8, 1_160);
+    }
+
+    function _assertAccounting(bytes32 id, uint256 reserve, uint256 deployed, uint256 last) private view {
+        require(vault.venue_reserve_balance(VENUE_ID) == reserve, "venue reserve");
+        require(vault.deployed_usd_e8_by_pending_id(id) == deployed, "deployed");
+        require(vault.last_execution_at_by_pending_id(id) == last, "last execution");
+    }
+
+    function testBuyAtExactDiscountLimit() public {
+        venue.setPriceUsdE8(475_000_000);
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
+        _fund(47_500_001);
+
+        _assertEq(vault.maxBuyPriceUsdE8(envelope.nav_floor_usd_e8), 475_000_000, "discount limit");
+
+        _expectExecuteRevert(envelope, _route(pending_id), 47_500_001, 10, 1_200);
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 0, "deployed remains zero");
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 47_500_001, "reserve remains");
+
+        uint256 received = vault.executeBuy(envelope, _route(pending_id), 47_500_000, 10, 1_200);
+        _assertEq(received, 10, "received");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 4_750_000_000, "deployed");
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 1, "remaining reserve");
+        _assertEq(reserve_token.balanceOf(address(venue)), 47_500_000, "venue balance");
+    }
+
+    function testBuyDeadlineRollbackThenEquality() public {
+        venue.setPriceUsdE8(470_000_000);
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
+        _fund(47_000_000);
+        vm.warp(1_200);
+
+        try vault.executeBuy(envelope, _route(pending_id), 47_000_000, 10, 1_199) {
+            revert("expected expired deadline");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(MarketOpsVault.DeadlineExpired.selector, 1_200, 1_199);
+            require(keccak256(reason) == keccak256(expected), "wrong deadline error");
+        }
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 47_000_000, "reserve unchanged");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 0, "nothing deployed");
+        _assertEq(vault.last_execution_at_by_pending_id(pending_id), 0, "no execution");
+        _assertEq(reserve_token.balanceOf(address(venue)), 0, "venue unpaid");
+
+        uint256 received = vault.executeBuy(envelope, _route(pending_id), 47_000_000, 10, 1_200);
+
+        _assertEq(received, 10, "received");
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 0, "reserve spent");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 47e8, "deployed");
+        _assertEq(vault.last_execution_at_by_pending_id(pending_id), 1_200, "execution timestamp");
+        _assertEq(reserve_token.balanceOf(address(venue)), 47_000_000, "venue paid");
     }
 
     function testVaultRevertsAbovePriceLimit() public {
@@ -107,6 +270,33 @@ contract MarketOpsVaultTest {
 
         _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 47e8, "cap accounting unchanged");
         _assertEq(vault.venue_reserve_balance(VENUE_ID), 13_000_000, "remaining reserve");
+    }
+
+    function testRemainingReserveTracksSpendAndExpiry() public {
+        venue.setPriceUsdE8(470_000_000);
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 50e8, 0);
+        _assertEq(_remainingReserve(bytes32(0)), 0, "unknown pending ID");
+        _assertEq(_remainingReserve(pending_id), 50e8, "initial budget");
+
+        _fund(60_000_000);
+        uint256 received = vault.executeBuy(envelope, _route(pending_id), 47_000_000, 10, 1_200);
+        _assertEq(received, 10, "received");
+        _assertEq(_remainingReserve(pending_id), 3e8, "after buy");
+
+        _expectExecuteRevert(envelope, _route(pending_id), 4_700_000, 1, 1_200);
+        _assertEq(_remainingReserve(pending_id), 3e8, "after reverted buy");
+
+        vm.warp(1_601);
+        _assertEq(_remainingReserve(pending_id), 0, "expired budget");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 47e8, "deployed after expiry");
+    }
+
+    function _remainingReserve(bytes32 pending_id) private view returns (uint256) {
+        (bool success, bytes memory data) =
+            address(vault).staticcall(abi.encodeWithSignature("remainingReserveDeployUsdE8(bytes32)", pending_id));
+        require(success, "remainingReserveDeployUsdE8 call failed");
+        _assertEq(data.length, 32, "unexpected budget return length");
+        return abi.decode(data, (uint256));
     }
 
     function testVaultBurnsAcquiredUnits() public {

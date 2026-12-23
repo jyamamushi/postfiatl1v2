@@ -227,6 +227,30 @@ contract MarketOpsVault {
         );
     }
 
+    /// @notice Remaining reserve deployment cap headroom in USD E8, not venue liquidity or a promise of execution.
+    function remainingReserveDeployUsdE8(bytes32 pending_id) external view returns (uint256) {
+        if (address(bridge_adapter) == address(0)) {
+            return 0;
+        }
+        uint256 cap_usd_e8 = bridge_adapter.reserveDeployCapUsdE8(pending_id);
+        uint256 deployed_usd_e8 = deployed_usd_e8_by_pending_id[pending_id];
+        return cap_usd_e8 > deployed_usd_e8 ? cap_usd_e8 - deployed_usd_e8 : 0;
+    }
+
+    /// @notice Quotes the rounded-up execution price against the discounted NAV floor.
+    /// @dev Checks only the price limit, not whether the trade is eligible for execution.
+    function quoteExecutionPrice(uint256 amount, uint256 received, uint256 nav_floor_usd_e8)
+        external
+        view
+        returns (uint256 price_usd_e8, bool within_limit)
+    {
+        if (amount == 0 || received == 0) {
+            revert InvalidAmount();
+        }
+        price_usd_e8 = _ceilDiv(amount * RESERVE_TOKEN_TO_USD_E8, received);
+        within_limit = price_usd_e8 <= maxBuyPriceUsdE8(nav_floor_usd_e8);
+    }
+
     function maxBuyPriceUsdE8(uint256 nav_floor_usd_e8) public view returns (uint256) {
         return nav_floor_usd_e8 * (BPS - support_discount_bps) / BPS;
     }
