@@ -392,6 +392,52 @@ class WatcherTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(Path(state_file).read_text())["checked_through_height"], 300)
 
+    def test_release_cursor_alarm_matrix(self) -> None:
+        amount_code = "release_amount_mismatch"
+        recipient_code = "release_recipient_mismatch"
+        faults = {"none": (), "amount": (amount_code,), "recipient": (recipient_code,),
+                  "both": (amount_code, recipient_code)}
+
+        def check(result, sequences, alarms):
+            code, lines, stderr = result
+            self.assertEqual(code, 2 if alarms else 0, stderr)
+            self.assertEqual([line["sequence"] for line in lines if line["kind"] == "release"], sequences)
+            self.assertEqual([(line["sequence"], line["code"]) for line in lines if line["kind"] == "alarm"],
+                             alarms)
+            self.assertEqual((lines[-1]["releases_checked"], lines[-1]["alarms"]), (len(sequences), len(alarms)))
+
+        for pair in itertools.product(faults, repeat=2):
+            with self.subTest(faults=pair), tempfile.TemporaryDirectory() as root:
+                path = Path(root) / "watcher.json"
+                args = ("--state-file", str(path))
+                seed = release(0, height=100)
+                check(run(FakePftl([seed], current_height=100), FakeBase(backed(seed)), *args), [0], [])
+                before = path.read_bytes()
+                state = json.loads(before)
+                self.assertEqual((state["checked_through_height"], state["release_count"]), (100, 1))
+
+                releases = [seed, release(1, height=101, amount=1), release(2, height=102, amount=U64_MAX)]
+                pftl = FakePftl(releases, current_height=200)
+                clean = backed(*releases)
+                locks = clean.copy()
+                expected = []
+                for sequence, fault in enumerate(pair, start=1):
+                    holder, amount, digest = locks[sequence]
+                    if fault in ("amount", "both"):
+                        amount = 2  # Different from both boundary amounts and still in range.
+                    if fault in ("recipient", "both"):
+                        digest = keccak_hex(b"wrong recipient")
+                    locks[sequence] = (holder, amount, digest)
+                    expected.extend((sequence, code) for code in faults[fault])
+
+                check(run(pftl, FakeBase(locks), *args), [1, 2], expected)
+                if expected:
+                    self.assertEqual(path.read_bytes(), before)
+                    check(run(pftl, FakeBase(clean), *args), [1, 2], [])
+                state = json.loads(path.read_bytes())
+                self.assertEqual((state["checked_through_height"], state["release_count"]), (200, 3))
+                check(run(pftl, FakeBase(clean), *args), [], [])
+
     def test_a_state_file_of_another_network_or_out_of_range_is_refused(self) -> None:
         good = {"schema": watcher.STATE_SCHEMA, "lane_id": LANE, "pftl_chain_id": "postfiat-local",
                 "genesis_hash": GENESIS_HASH, "lock_contract_address": LOCK, "source_chain_id": 8453,
