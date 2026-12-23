@@ -78,6 +78,10 @@ def fetch_all_mids(info_url: str = MAINNET_INFO_URL) -> Any:
     return _post_info({"type": "allMids"}, info_url)
 
 
+def _row_order(row: dict[str, str]) -> tuple[str, str]:
+    return row["coin"], json.dumps(row, sort_keys=True, separators=(",", ":"))
+
+
 def normalize_observation(
     address: str,
     perp_state: Any,
@@ -113,7 +117,7 @@ def normalize_observation(
                 "margin_used": _decimal(position.get("marginUsed"), "margin used"),
             }
         )
-    positions.sort(key=lambda item: item["coin"])
+    positions.sort(key=_row_order)
 
     balances = []
     for entry in raw_balances:
@@ -128,7 +132,7 @@ def normalize_observation(
                 "hold": _decimal(balance.get("hold"), "balance hold"),
             }
         )
-    balances.sort(key=lambda item: item["coin"])
+    balances.sort(key=_row_order)
 
     observation = {
         "schema": "nav-observation-hyperliquid-v1",
