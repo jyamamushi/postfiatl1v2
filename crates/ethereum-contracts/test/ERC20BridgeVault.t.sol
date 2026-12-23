@@ -3,7 +3,22 @@ pragma solidity ^0.8.24;
 
 import {IPFTLWithdrawalVerifier, IERC20BridgeToken, ERC20BridgeVault} from "../src/ERC20BridgeVault.sol";
 
+import {PFTLWithdrawalVerifier} from "../src/PFTLWithdrawalVerifier.sol";
+
 interface BridgeVaultVm {
+    function addr(uint256 key) external returns (address);
+    function sign(uint256 key, bytes32 digest) external returns (uint8, bytes32, bytes32);
+    function expectRevert(bytes calldata reason) external;
+
+    struct Log {
+        bytes32[] topics;
+        bytes data;
+        address emitter;
+    }
+
+    function recordLogs() external;
+    function getRecordedLogs() external returns (Log[] memory);
+    function assertEq(uint256 actual, uint256 expected, string calldata message) external pure;
     function warp(uint256 timestamp) external;
     function prank(address sender) external;
 }
@@ -25,9 +40,13 @@ contract ERC20BridgeVaultTest {
     function setUp() public {
         token = new MockERC20();
         verifier = new MockWithdrawalVerifier();
-        vault = new ERC20BridgeVault(
+        vault = _newVault(IPFTLWithdrawalVerifier(address(verifier)));
+    }
+
+    function _newVault(IPFTLWithdrawalVerifier withdrawalVerifier) private returns (ERC20BridgeVault) {
+        return new ERC20BridgeVault(
             IERC20BridgeToken(address(token)),
-            IPFTLWithdrawalVerifier(address(verifier)),
+            withdrawalVerifier,
             address(this),
             PFTL_CHAIN_ID,
             _assetId(),
@@ -46,10 +65,7 @@ contract ERC20BridgeVaultTest {
             vault.depositIdV2(address(this), 1_000_000, recipient_hash, bytes32(uint256(0x1234)), route_binding);
 
         bytes32 deposit_id = vault.depositV2(
-            1_000_000,
-            "bridge-recipient-000000000000000000000000",
-            bytes32(uint256(0x1234)),
-            route_binding
+            1_000_000, "bridge-recipient-000000000000000000000000", bytes32(uint256(0x1234)), route_binding
         );
 
         _assertEq(deposit_id, expected_deposit_id, "deposit id");
@@ -57,11 +73,52 @@ contract ERC20BridgeVaultTest {
         _assertEq(token.balanceOf(address(vault)), 1_000_000, "vault balance");
         _assertEq(token.balanceOf(address(this)), 0, "depositor balance");
         _expectDepositV2Revert(
-            1_000_000,
-            "bridge-recipient-000000000000000000000000",
-            bytes32(uint256(0x1234)),
-            route_binding
+            1_000_000, "bridge-recipient-000000000000000000000000", bytes32(uint256(0x1234)), route_binding
         );
+    }
+
+    function testDepositEventMatchesCustody() public {
+        uint256 amount = 1_000_000;
+        string memory recipient = "bridge-recipient-000000000000000000000000";
+        bytes32 route = keccak256("governed-route-profile-1");
+        token.mint(address(this), amount);
+        token.approve(address(vault), amount);
+        uint256 depositor_before = token.balanceOf(address(this));
+        uint256 vault_before = token.balanceOf(address(vault));
+
+        vm.recordLogs();
+        bytes32 deposit_id = vault.depositV2(amount, recipient, bytes32(uint256(0x1234)), route);
+        BridgeVaultVm.Log memory entry = _singleDepositLog();
+        _assertEq(entry.topics.length, 4, "deposit topic count");
+        _assertEq(entry.topics[1], deposit_id, "deposit id");
+        _assertEq(entry.topics[2], bytes32(uint256(uint160(address(this)))), "depositor");
+        _assertEq(entry.topics[3], keccak256(bytes(recipient)), "recipient hash");
+
+        (, uint256 reported,, bytes32 binding, uint256 chain, address emitter, address asset) =
+            abi.decode(entry.data, (string, uint256, bytes32, bytes32, uint256, address, address));
+        _assertEq(binding, route, "route binding");
+        _assertEq(chain, block.chainid, "source chain");
+        _assertTrue(emitter == address(vault), "event vault");
+        _assertTrue(asset == address(token), "event token");
+        uint256 debit = depositor_before - token.balanceOf(address(this));
+        uint256 credit = token.balanceOf(address(vault)) - vault_before;
+        _assertEq(debit, amount, "depositor debit");
+        _assertEq(credit, amount, "vault credit");
+        vm.assertEq(reported, debit, "reported amount vs depositor debit");
+        vm.assertEq(reported, credit, "reported amount vs vault credit");
+    }
+
+    function _singleDepositLog() private returns (BridgeVaultVm.Log memory entry) {
+        BridgeVaultVm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 matches;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(vault) || logs[i].topics.length == 0) continue;
+            if (logs[i].topics[0] == ERC20BridgeVault.ERC20BridgeDepositedV2.selector) {
+                entry = logs[i];
+                ++matches;
+            }
+        }
+        _assertEq(matches, 1, "vault deposit event count");
     }
 
     function testLegacyAndUnboundDepositsFailBeforeTokenMutation() public {
@@ -101,6 +158,105 @@ contract ERC20BridgeVaultTest {
             "claimed"
         );
         _expectClaimRevert(pending_id);
+    }
+
+    function testSignedProofToFundedClaim() public {
+        vm.warp(1_000);
+        uint256 fixtureKey = 123;
+        address[] memory signers = new address[](1);
+        signers[0] = vm.addr(fixtureKey);
+        PFTLWithdrawalVerifier realVerifier =
+            new PFTLWithdrawalVerifier(address(this), signers, 1, CHALLENGE_DELAY, EXECUTION_WINDOW);
+        vault = _newVault(IPFTLWithdrawalVerifier(address(realVerifier)));
+        ERC20BridgeVault.WithdrawalPacket memory packet = _packet(1_500_000, RECIPIENT, bytes32(uint256(0x103)));
+        bytes32 digest = vault.withdrawalPacketDigest(packet);
+        bytes32 commitment = keccak256(PFTL_WITHDRAWAL_HASH);
+        bytes[] memory signatures = new bytes[](1);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(fixtureKey, realVerifier.proofDigest(digest, commitment, 77));
+        signatures[0] = abi.encodePacked(r, s, v);
+        bytes32 proofId = realVerifier.submitProof(digest, commitment, 77, signatures);
+
+        vm.expectRevert(abi.encodeWithSelector(ERC20BridgeVault.WithdrawalNotVerified.selector, digest, commitment));
+        vault.submitWithdrawal(packet, PFTL_WITHDRAWAL_HASH);
+        vm.warp(1_100);
+        _assertTrue(realVerifier.canFinalizeProof(proofId), "proof ready at delay");
+        realVerifier.finalizeProof(proofId);
+        bytes32 pendingId = vault.submitWithdrawal(packet, PFTL_WITHDRAWAL_HASH);
+        vm.warp(1_200);
+        vault.finalizeWithdrawal(pendingId);
+
+        token.mint(address(vault), 500_000);
+        _assertEq(vault.withdrawalLiquidityShortfall(pendingId), 1_000_000, "funding gap");
+        vm.expectRevert(
+            abi.encodeWithSelector(ERC20BridgeVault.InsufficientVaultLiquidity.selector, 1_500_000, 500_000)
+        );
+        vault.claimWithdrawal(pendingId);
+        _assertEq(token.balanceOf(RECIPIENT), 0, "no partial payment");
+        token.mint(address(vault), 1_000_000);
+        _assertEq(vault.withdrawalLiquidityShortfall(pendingId), 0, "fully funded");
+        vault.claimWithdrawal(pendingId);
+        _assertEq(vault.withdrawalLiquidityShortfall(pendingId), 0, "claimed");
+        _assertTrue(vault.claimed_withdrawal_id(keccak256(packet.withdrawal_id)), "withdrawal recorded");
+        _assertEq(token.balanceOf(RECIPIENT), 1_500_000, "paid once");
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ERC20BridgeVault.InvalidWithdrawalStatus.selector, pendingId, ERC20BridgeVault.WithdrawalStatus.Claimed
+            )
+        );
+        vault.claimWithdrawal(pendingId);
+        _assertEq(token.balanceOf(RECIPIENT), 1_500_000, "replay changed balance");
+    }
+
+    function testShortfallTracksPartialFundingAndClaim() public {
+        vm.warp(1_000);
+        _assertEq(vault.withdrawalLiquidityShortfall(bytes32(0)), 0, "unknown withdrawal");
+        ERC20BridgeVault.WithdrawalPacket memory packet = _packet(1_500_000, RECIPIENT, bytes32(uint256(0x101)));
+        bytes32 pending_id = _submitApproved(packet, PFTL_WITHDRAWAL_HASH);
+        _assertEq(vault.withdrawalLiquidityShortfall(pending_id), 0, "pending withdrawal");
+
+        vm.warp(1_100);
+        vault.finalizeWithdrawal(pending_id);
+        _assertEq(vault.withdrawalLiquidityShortfall(pending_id), 1_500_000, "unfunded withdrawal");
+        token.mint(address(vault), 1_000_000);
+        _assertEq(vault.withdrawalLiquidityShortfall(pending_id), 500_000, "partial funding");
+        try vault.claimWithdrawal(pending_id) {
+            revert("underfunded claim succeeded");
+        } catch (bytes memory reason) {
+            require(bytes4(reason) == ERC20BridgeVault.InsufficientVaultLiquidity.selector, "wrong claim error");
+        }
+        _assertEq(vault.withdrawalLiquidityShortfall(pending_id), 500_000, "failed claim changed shortfall");
+
+        token.mint(address(vault), 500_001);
+        _assertEq(vault.withdrawalLiquidityShortfall(pending_id), 0, "surplus funding");
+        vault.claimWithdrawal(pending_id);
+        _assertEq(vault.withdrawalLiquidityShortfall(pending_id), 0, "claimed withdrawal");
+        _assertEq(token.balanceOf(RECIPIENT), 1_500_000, "recipient balance");
+        _assertEq(token.balanceOf(address(vault)), 1, "vault balance");
+    }
+
+    function testClaimRecordsWithdrawalId() public {
+        vm.warp(1_000);
+        ERC20BridgeVault.WithdrawalPacket memory packet = _packet(1_500_000, RECIPIENT, bytes32(uint256(0x101)));
+        bytes32 pending_id = _submitApproved(packet, PFTL_WITHDRAWAL_HASH);
+        bytes32 w = keccak256(packet.withdrawal_id);
+        bytes32 b = keccak256(packet.burn_tx_id);
+        _assertTrue(w != b, "distinct withdrawal and burn keys");
+        _assertEq(vault.pending_id_by_burn_tx(b), pending_id, "burn indexed on submission");
+
+        vm.warp(1_100);
+        vault.finalizeWithdrawal(pending_id);
+        _expectClaimRevert(pending_id);
+        _assertTrue(!vault.claimed_withdrawal_id(w), "unfunded withdrawal not claimed");
+        _assertTrue(!vault.claimed_withdrawal_id(b), "unfunded burn not claimed");
+
+        token.mint(address(vault), 1_500_000);
+        vault.claimWithdrawal(pending_id);
+        _assertTrue(vault.claimed_withdrawal_id(w), "withdrawal not recorded");
+        _assertTrue(!vault.claimed_withdrawal_id(b), "burn recorded as withdrawal");
+        _assertEq(vault.pending_id_by_burn_tx(b), pending_id, "burn index preserved");
+        _expectClaimRevert(pending_id);
+        _assertEq(token.balanceOf(RECIPIENT), 1_500_000, "recipient paid once");
+        _assertEq(token.balanceOf(address(vault)), 0, "vault empty");
     }
 
     function testChallengedWithdrawalFreezesAndCannotPay() public {

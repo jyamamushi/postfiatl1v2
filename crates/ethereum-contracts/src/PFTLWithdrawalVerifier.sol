@@ -209,6 +209,13 @@ contract PFTLWithdrawalVerifier {
         emit ProofChallenged(pending_id, fault, msg.sender);
     }
 
+    /// @notice Readiness includes challenged proofs that will freeze rather than authorize withdrawal.
+    function canFinalizeProof(bytes32 pending_id) external view returns (bool) {
+        PendingProof storage record = proofs[pending_id];
+        return (record.status == ProofStatus.Pending || record.status == ProofStatus.Challenged)
+            && _now64() >= record.valid_after;
+    }
+
     function finalizeProof(bytes32 pending_id) external {
         PendingProof storage record = proofs[pending_id];
         if (record.status == ProofStatus.None) {
