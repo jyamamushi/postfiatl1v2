@@ -274,6 +274,16 @@ contract NAVGuardHook {
         return pools[pool_id];
     }
 
+    /// @notice Returns swap and depth observations remaining until the next automatic checkpoint, or zero for an unregistered pool.
+    /// @dev Manual checkpoints do not reset the interval.
+    function observationsUntilCheckpoint(bytes32 pool_id) external view returns (uint256) {
+        PoolState storage pool = pools[pool_id];
+        if (!pool.registered) {
+            return 0;
+        }
+        return checkpoint_interval - ((pool.swap_count + pool.depth_count) % checkpoint_interval);
+    }
+
     function swapObservationAt(bytes32 pool_id, uint256 ring_index) external view returns (SwapObservation memory) {
         return swap_observations[pool_id][ring_index];
     }
