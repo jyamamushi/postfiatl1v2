@@ -16,6 +16,7 @@ import {
 } from "../src/PFTLUniswapHandoffController.sol";
 
 interface HandoffVm {
+    function assertEq(uint256 actual, uint256 expected, string calldata message) external pure;
     function expectRevert(bytes calldata data) external;
     function roll(uint256 height) external;
     function warp(uint256 timestamp) external;
@@ -88,14 +89,14 @@ contract PFTLUniswapHandoffControllerTest {
 
     receive() external payable {}
 
-
     function runtimePin() external view returns (address, bytes32) {
         return (address(controller), address(controller).codehash);
     }
 
     function _invalidField(PFTLUniswapHandoffController.MintAndSwapPacket memory p, bytes32 field) private {
-        verifier.setReceiptAcceptance(p.source_receipt_root, p.source_receipt_hash,
-            p.route_config_digest, controller.packetDigest(p), true);
+        verifier.setReceiptAcceptance(
+            p.source_receipt_root, p.source_receipt_hash, p.route_config_digest, controller.packetDigest(p), true
+        );
         bytes memory reason = abi.encodeWithSelector(PFTLUniswapHandoffController.CancelFieldInvalid.selector, field);
         vm.expectRevert(reason);
         controller.cancelExpiredPacket(p);
@@ -132,11 +133,15 @@ contract PFTLUniswapHandoffControllerTest {
         _invalidField(p, "deadline");
         p.deadline = 1500;
         p.mint_amount_atoms = type(uint64).max;
-        verifier.setReceiptAcceptance(p.source_receipt_root, p.source_receipt_hash,
-            p.route_config_digest, controller.packetDigest(p), true);
+        verifier.setReceiptAcceptance(
+            p.source_receipt_root, p.source_receipt_hash, p.route_config_digest, controller.packetDigest(p), true
+        );
         vm.warp(type(uint64).max);
-        try controller.cancelExpiredPacket(p) { revert("cap bypass"); }
-        catch (bytes memory reason) { require(bytes4(reason) == PFTLUniswapHandoffController.RouteSupplyCapExceeded.selector); }
+        try controller.cancelExpiredPacket(p) {
+            revert("cap bypass");
+        } catch (bytes memory reason) {
+            require(bytes4(reason) == PFTLUniswapHandoffController.RouteSupplyCapExceeded.selector);
+        }
     }
 
     function setUp() public {
@@ -242,9 +247,10 @@ contract PFTLUniswapHandoffControllerTest {
     }
 
     function testUpgradedHandoffMatchesRustVector() public view {
-        PFTLUniswapHandoffController.MintAndSwapPacket memory p = _packetWithoutReceiptAcceptance(
-            500_000, 50_000, 1_924_992_000, bytes32(type(uint256).max / 0xff * 0x99));
-        p.route_config_digest = hex"2b7c9e4ff093219998ce15e9d40163e7c42968165474fa35e418813482785a2aba2fe3c94d4e489e1cffb6dfd09c60d6";
+        PFTLUniswapHandoffController.MintAndSwapPacket memory p =
+            _packetWithoutReceiptAcceptance(500_000, 50_000, 1_924_992_000, bytes32(type(uint256).max / 0xff * 0x99));
+        p.route_config_digest =
+        hex"2b7c9e4ff093219998ce15e9d40163e7c42968165474fa35e418813482785a2aba2fe3c94d4e489e1cffb6dfd09c60d6";
         p.source_packet_hash = _pftlBytes(0xdd);
         p.destination_chain_id = 1;
         p.destination_bridge = 0x2222222222222222222222222222222222222222;
@@ -268,21 +274,31 @@ contract PFTLUniswapHandoffControllerTest {
         p.source_receipt_root = _pftlBytes(0x51);
         require(controller.packetDigest(p) == digest);
         vm.warp(1501);
-        try controller.cancelExpiredPacket(p) { revert("wrong root"); }
-        catch (bytes memory reason) { require(bytes4(reason) == PFTLUniswapHandoffController.ReceiptNotAccepted.selector); }
+        try controller.cancelExpiredPacket(p) {
+            revert("wrong root");
+        } catch (bytes memory reason) {
+            require(bytes4(reason) == PFTLUniswapHandoffController.ReceiptNotAccepted.selector);
+        }
         p.source_receipt_hash = bytes("");
         p.source_receipt_root = bytes("");
         require(keccak256(abi.encode("postfiat.pftl_uniswap.mint_and_swap_packet.v2", p)) == digest);
         p = _packet(100, 10, 1500, bytes32(0));
         p.source_wallet_hash = 0;
         require(controller.packetDigest(p) != digest);
-        vm.expectRevert(abi.encodeWithSelector(PFTLUniswapHandoffController.PacketConfigMismatch.selector,
-            bytes32("source_wallet_hash")));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                PFTLUniswapHandoffController.PacketConfigMismatch.selector, bytes32("source_wallet_hash")
+            )
+        );
         controller.cancelExpiredPacket(p);
         PFTLUniswapHandoffController.RouteConfig memory config = _routeConfig(TRUST_CLASS_CONTROLLED);
         config.routeIdCommitment = 0;
-        vm.expectRevert(abi.encodeWithSelector(PFTLUniswapHandoffController.PacketConfigMismatch.selector, bytes32("route_id")));
-        new PFTLUniswapHandoffController(IVenueMintableToken(address(wrapped)), IExactInputRouter(address(router)), verifier, config);
+        vm.expectRevert(
+            abi.encodeWithSelector(PFTLUniswapHandoffController.PacketConfigMismatch.selector, bytes32("route_id"))
+        );
+        new PFTLUniswapHandoffController(
+            IVenueMintableToken(address(wrapped)), IExactInputRouter(address(router)), verifier, config
+        );
     }
 
     function testExpiredCancellationAndConsumeAreMutuallyExclusive() public {
@@ -292,8 +308,11 @@ contract PFTLUniswapHandoffControllerTest {
         bytes32 source_receipt_commitment = _sourceReceiptReplayCommitment(cancelled);
 
         vm.warp(cancelled.deadline);
-        vm.expectRevert(abi.encodeWithSelector(PFTLUniswapHandoffController.CancellationBeforeDeadline.selector,
-            cancelled.deadline, cancelled.deadline));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                PFTLUniswapHandoffController.CancellationBeforeDeadline.selector, cancelled.deadline, cancelled.deadline
+            )
+        );
         controller.cancelExpiredPacket(cancelled);
         _assertTrue(!controller.cancelled_packet(cancelled_digest), "premature cancellation absent");
         _assertTrue(!controller.consumed_packet(cancelled_digest), "premature consume absent");
@@ -301,15 +320,28 @@ contract PFTLUniswapHandoffControllerTest {
         vm.warp(1_501);
         vm.expectEmit(true, true, true, true);
         emit PacketCancelledV2(
-            cancelled_digest, source_packet_commitment, keccak256("route"), source_receipt_commitment,
-            WALLET_HASH, RECIPIENT, keccak256(cancelled.native_nav_asset_id), keccak256(cancelled.settlement_asset_id),
-            10, 100, cancelled.deadline, 1_501, uint64(block.number)
+            cancelled_digest,
+            source_packet_commitment,
+            keccak256("route"),
+            source_receipt_commitment,
+            WALLET_HASH,
+            RECIPIENT,
+            keccak256(cancelled.native_nav_asset_id),
+            keccak256(cancelled.settlement_asset_id),
+            10,
+            100,
+            cancelled.deadline,
+            1_501,
+            uint64(block.number)
         );
         CancellationLogs.start();
         bytes32 cancellation = controller.cancelExpiredPacket(cancelled);
         CancellationLogs.check(address(controller), cancelled_digest, keccak256("route"), source_receipt_commitment);
-        require(replay_registry.consumed_source_packet(source_packet_commitment)
-            && replay_registry.consumed_source_receipt(source_receipt_commitment), "shared registry");
+        require(
+            replay_registry.consumed_source_packet(source_packet_commitment)
+                && replay_registry.consumed_source_receipt(source_receipt_commitment),
+            "shared registry"
+        );
         require(controller.total_minted_atoms() == 0 && controller.total_settlement_atoms() == 0, "movement");
 
         _assertEq(cancellation, cancelled_digest, "cancelled digest");
@@ -383,6 +415,30 @@ contract PFTLUniswapHandoffControllerTest {
 
         vm.prank(RECIPIENT);
         _expectReturnBurnRevert(1, PFTL_RECIPIENT, _pftlBytes(0x44), bytes32(uint256(0x999A)));
+    }
+
+    function testTwoReturnBurnsAccumulate() public {
+        controller.consumeMintOnly(_packet(100, 10, 1_500, bytes32(0)));
+        _assertReturnBurnState(0, 10);
+
+        bytes memory destination = _pftlBytes(0x33);
+        vm.prank(RECIPIENT);
+        bytes32 first = controller.burnForPftlReturn(4, PFTL_RECIPIENT, destination, bytes32(uint256(1)));
+        _assertTrue(first != bytes32(0), "first burn id");
+        _assertReturnBurnState(4, 6);
+
+        vm.prank(RECIPIENT);
+        bytes32 second = controller.burnForPftlReturn(3, PFTL_RECIPIENT, destination, bytes32(uint256(2)));
+        _assertTrue(second != bytes32(0) && second != first, "second burn id must be nonzero and distinct");
+        _assertReturnBurnState(7, 3);
+    }
+
+    function _assertReturnBurnState(uint256 burned, uint256 remaining) private view {
+        vm.assertEq(controller.total_return_burned_atoms(), burned, "cumulative return burns");
+        _assertEq(controller.total_minted_atoms(), 10, "lifetime minted");
+        _assertEq(controller.outstanding_minted_atoms(), remaining, "outstanding minted");
+        _assertEq(wrapped.totalSupply(), remaining, "wrapped supply");
+        _assertEq(wrapped.balanceOf(RECIPIENT), remaining, "recipient balance");
     }
 
     function testWrappedTokenZeroTransfersAndControllerLockDecision() public {
