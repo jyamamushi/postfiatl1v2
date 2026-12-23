@@ -56,6 +56,31 @@ contract PFTLWithdrawalVerifierTest {
         _assertTrue(verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "accepted");
     }
 
+    function testSignerRemovalRollsBackBelowThreshold() public {
+        address third = vm.addr(SIGNER_THREE_KEY);
+        address second = vm.addr(SIGNER_TWO_KEY);
+        verifier.setSigner(third, false);
+        verifier.setSigner(third, false);
+        _assertTrue(!verifier.is_signer(third), "third signer removed");
+        _assertEq(verifier.signer_count(), 2, "idempotent removal");
+
+        try verifier.setSigner(second, false) {
+            revert("quorum lost");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(PFTLWithdrawalVerifier.InvalidThreshold.selector, 2, 1);
+            _assertEq(keccak256(reason), keccak256(expected), "wrong threshold error");
+        }
+        _assertTrue(verifier.is_signer(second), "second signer retained");
+        _assertEq(verifier.threshold(), 2, "threshold unchanged");
+        _assertEq(verifier.signer_count(), 2, "signer count restored");
+
+        vm.warp(1_000);
+        bytes32 pending_id = _submitValidProof();
+        vm.warp(1_100);
+        verifier.finalizeProof(pending_id);
+        _assertTrue(verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "accepted after rollback");
+    }
+
     function testChallengedProofFreezesAndNeverAuthorizes() public {
         vm.warp(1_000);
         bytes32 pending_id = _submitValidProof();
@@ -73,6 +98,19 @@ contract PFTLWithdrawalVerifierTest {
             uint256(verifier.getProofStatus(pending_id)), uint256(PFTLWithdrawalVerifier.ProofStatus.Frozen), "frozen"
         );
         _assertTrue(!verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "frozen not accepted");
+    }
+
+    function testProofReadinessTracksBothOutcomes() public {
+        vm.warp(1_000);
+        bytes32 pending_id = _submitValidProof();
+        _checkFinalizationReadiness(pending_id, PFTLWithdrawalVerifier.ProofStatus.Accepted);
+    }
+
+    function testChallengedProofReadinessEndsAtFreeze() public {
+        vm.warp(1_000);
+        bytes32 pending_id = _submitValidProof();
+        verifier.challengeProof(pending_id, PFTLWithdrawalVerifier.ChallengeFault.WrongPFTLHash);
+        _checkFinalizationReadiness(pending_id, PFTLWithdrawalVerifier.ProofStatus.Frozen);
     }
 
     function testUnauthorizedChallengeCannotFreezeValidProof() public {
@@ -118,6 +156,21 @@ contract PFTLWithdrawalVerifierTest {
         _assertTrue(!verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "expired");
     }
 
+    function testLateFinalizationKeepsOriginalExpiry() public {
+        vm.warp(1_000);
+        bytes32 pending_id = _submitValidProof();
+        _assertEq(verifier.getProofExpiresAt(pending_id), 2_100, "original expiry");
+
+        vm.warp(1_500);
+        verifier.finalizeProof(pending_id);
+        _assertEq(verifier.getProofExpiresAt(pending_id), 2_100, "expiry changed on finalization");
+
+        vm.warp(2_100);
+        _assertTrue(verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "accepted at expiry");
+        vm.warp(2_101);
+        _assertTrue(!verifier.isWithdrawalAccepted(PACKET_DIGEST, PFTL_HASH_COMMITMENT), "expired");
+    }
+
     function testWithdrawalPlanIdsMatchPFTLVector() public view {
         bytes32 packet_digest = 0xd3a51b4b26388c6b5a65a95cfccd3b3c8118b22bc18b8e0ec7f8f7fc5c130b84;
         bytes32 hash_commitment = 0xc04691b95e3006772b9bafe7cddbcfbaf7fb9585fb61afb1d84102be2e169e22;
@@ -132,6 +185,24 @@ contract PFTLWithdrawalVerifierTest {
             0x4bdbed3b21db9620f30d416aedde9e195bf82c30be5206ef044766ace730fcb6,
             "withdrawal key"
         );
+    }
+
+    function _checkFinalizationReadiness(bytes32 pending_id, PFTLWithdrawalVerifier.ProofStatus expected) private {
+        _assertTrue(!_canFinalizeProof(bytes32(0)), "unknown proof");
+        vm.warp(1_099);
+        _assertTrue(!_canFinalizeProof(pending_id), "challenge window open");
+        vm.warp(1_100);
+        _assertTrue(_canFinalizeProof(pending_id), "ready at valid_after");
+        verifier.finalizeProof(pending_id);
+        _assertEq(uint256(verifier.getProofStatus(pending_id)), uint256(expected), "final status");
+        _assertTrue(!_canFinalizeProof(pending_id), "already finalized");
+    }
+
+    function _canFinalizeProof(bytes32 pending_id) private view returns (bool) {
+        (bool success, bytes memory result) =
+            address(verifier).staticcall(abi.encodeWithSignature("canFinalizeProof(bytes32)", pending_id));
+        require(success && result.length == 32, "missing or invalid canFinalizeProof");
+        return abi.decode(result, (bool));
     }
 
     function _submitValidProof() private returns (bytes32 pending_id) {
