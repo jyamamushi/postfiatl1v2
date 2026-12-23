@@ -5,12 +5,18 @@ import {IERC20BridgeTokenV2, IPFTLFinalityVerifierV1} from "../src/ERC20BridgeVa
 import {WETHBridgeVaultL1} from "../src/WETHBridgeVaultL1.sol";
 
 interface WETHVaultVm {
+    function expectRevert(bytes4 selector) external;
     function load(address target, bytes32 slot) external view returns (bytes32);
 }
 
 contract WETHVaultMockToken is IERC20BridgeTokenV2 {
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
+    bool private rejectPayouts;
+
+    function setRejectPayouts(bool reject) external {
+        rejectPayouts = reject;
+    }
 
     function mint(address to, uint256 amount) external {
         balanceOf[to] += amount;
@@ -22,6 +28,7 @@ contract WETHVaultMockToken is IERC20BridgeTokenV2 {
     }
 
     function transfer(address to, uint256 amount) external returns (bool) {
+        if (rejectPayouts) return false;
         balanceOf[msg.sender] -= amount;
         balanceOf[to] += amount;
         return true;
@@ -38,8 +45,8 @@ contract WETHVaultMockToken is IERC20BridgeTokenV2 {
 contract WETHVaultFixedFinality is IPFTLFinalityVerifierV1 {
     address private immutable recipient;
     uint256 private immutable amountAtoms;
-    bytes32 private immutable withdrawalCommitment;
-    bytes32 private immutable burnCommitment;
+    bytes32 public immutable withdrawalCommitment;
+    bytes32 public immutable burnCommitment;
     bytes32 private immutable packetDigest;
 
     constructor(address recipient_, uint256 amountAtoms_) {
@@ -114,6 +121,99 @@ contract WETHBridgeVaultL1Test {
         require(token.balanceOf(address(vault)) == ONE_ETH_WEI, "remaining WETH");
     }
 
+    function testRejectedPayoutLeavesWithdrawalStateUnchangedAndCanBeRetried() public {
+        _deposit(2 * ONE_ETH_ATOMS);
+        uint256 obligationsBefore = vault.totalObligations();
+        uint256 vaultWethBefore = token.balanceOf(address(vault));
+        uint256 recipientWethBefore = token.balanceOf(WITHDRAW_RECIPIENT);
+        bytes32 withdrawalId = finality.withdrawalCommitment();
+        bytes32 burnId = finality.burnCommitment();
+
+        token.setRejectPayouts(true);
+        VM.expectRevert(WETHBridgeVaultL1.TokenTransferFailed.selector);
+        vault.withdrawWithProof(bytes(""), bytes(""));
+
+        require(vault.totalObligations() == obligationsBefore, "rejection changed pfETH obligations");
+        require(token.balanceOf(address(vault)) == vaultWethBefore, "rejection changed vault WETH");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == recipientWethBefore, "rejection changed recipient WETH");
+        require(!vault.consumedWithdrawalIdCommitment(withdrawalId), "rejection consumed withdrawal ID");
+        require(!vault.consumedBurnTxIdCommitment(burnId), "rejection consumed burn ID");
+
+        token.setRejectPayouts(false);
+        require(vault.withdrawWithProof(bytes(""), bytes("")) == withdrawalId, "retry returned wrong withdrawal ID");
+        require(vault.totalObligations() == obligationsBefore - ONE_ETH_ATOMS, "retry changed wrong pfETH amount");
+        require(token.balanceOf(address(vault)) == vaultWethBefore - ONE_ETH_WEI, "retry sent wrong WETH amount");
+        require(
+            token.balanceOf(WITHDRAW_RECIPIENT) == recipientWethBefore + ONE_ETH_WEI, "retry paid wrong WETH amount"
+        );
+        require(vault.consumedWithdrawalIdCommitment(withdrawalId), "retry did not consume withdrawal ID");
+        require(vault.consumedBurnTxIdCommitment(burnId), "retry did not consume burn ID");
+    }
+
+    function testBackingAcrossTwoFailures() public {
+        _deposit(ONE_ETH_ATOMS);
+        token.mint(address(vault), 7);
+        vault.setPaused(true);
+        VM.expectRevert(WETHBridgeVaultL1.VaultPaused.selector);
+        vault.withdrawWithProof("", "");
+        _assertBackingWei(1 ether, 1 ether + 7);
+
+        vault.setPaused(false);
+        token.setRejectPayouts(true);
+        VM.expectRevert(WETHBridgeVaultL1.TokenTransferFailed.selector);
+        vault.withdrawWithProof("", "");
+        _assertBackingWei(1 ether, 1 ether + 7);
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == 0, "failed payout credited recipient");
+
+        token.setRejectPayouts(false);
+        vault.withdrawWithProof("", "");
+        _assertBackingWei(0, 7);
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == 1 ether, "retry payout mismatch");
+    }
+
+    function testBackingWeiSeparatesDustFromObligations() public {
+        _assertBackingWei(0, 0);
+
+        _deposit(ONE_ETH_ATOMS + 1);
+        uint256 depositedWei = 1 ether + 1e9;
+        _assertBackingWei(depositedWei, depositedWei);
+
+        token.mint(address(vault), 7);
+        _assertBackingWei(depositedWei, depositedWei + 7);
+
+        vault.withdrawWithProof(bytes(""), bytes(""));
+        require(vault.totalObligations() == 1, "remaining atom");
+        _assertBackingWei(1e9, 1e9 + 7);
+    }
+
+    function testPausedProofPreservesBackingAndRetries() public {
+        bytes32 withdrawal = keccak256("pfeth-withdrawal");
+        bytes32 burn = keccak256("pfeth-burn");
+        _deposit(ONE_ETH_ATOMS);
+        vault.setPaused(true);
+
+        for (uint256 i = 0; i < 2; ++i) {
+            try vault.withdrawWithProof(bytes(""), bytes("")) {
+                revert("paused withdrawal accepted");
+            } catch (bytes memory reason) {
+                require(reason.length == 4 && bytes4(reason) == WETHBridgeVaultL1.VaultPaused.selector, "wrong error");
+            }
+            require(vault.totalObligations() == ONE_ETH_ATOMS, "paused obligations");
+            require(token.balanceOf(address(vault)) == ONE_ETH_WEI, "paused backing");
+            require(token.balanceOf(WITHDRAW_RECIPIENT) == 0, "paused payout");
+            require(!vault.consumedWithdrawalIdCommitment(withdrawal), "paused withdrawal consumed");
+            require(!vault.consumedBurnTxIdCommitment(burn), "paused burn consumed");
+        }
+
+        vault.setPaused(false);
+        vault.withdrawWithProof(bytes(""), bytes(""));
+        require(vault.totalObligations() == 0, "remaining obligations");
+        require(token.balanceOf(address(vault)) == 0, "remaining backing");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == ONE_ETH_WEI, "retry payout");
+        require(vault.consumedWithdrawalIdCommitment(withdrawal), "withdrawal not consumed");
+        require(vault.consumedBurnTxIdCommitment(burn), "burn not consumed");
+    }
+
     function testMultipleNotesCanExceedOldWeiU64Ceiling() public {
         uint256 twentyEthAtoms = 20 * ONE_ETH_ATOMS;
         _deposit(twentyEthAtoms);
@@ -153,6 +253,15 @@ contract WETHBridgeVaultL1Test {
         try vault.withdrawWithProof(bytes(""), bytes("")) {
             revert("withdrawal replay accepted");
         } catch {}
+    }
+
+    function _assertBackingWei(uint256 expectedRequired, uint256 expectedHeld) private view {
+        (bool success, bytes memory data) = address(vault).staticcall(abi.encodeWithSignature("backingWei()"));
+        require(success, "backingWei call failed");
+        require(data.length == 64, "backingWei return length");
+        (uint256 requiredWei, uint256 heldWei) = abi.decode(data, (uint256, uint256));
+        require(requiredWei == expectedRequired, "required wei");
+        require(heldWei == expectedHeld, "held wei");
     }
 
     function _deposit(uint256 atoms) private {
