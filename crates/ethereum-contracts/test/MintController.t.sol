@@ -81,6 +81,56 @@ contract MintControllerTest {
         _assertEq(controller.released_mint_atoms_by_pending_id(pending_id), 0, "released");
     }
 
+    function testConcurrentMintEscrowTotals() public {
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
+        _assertPendingMintTotals(pending_id, 0, 0);
+
+        bytes32 first_id = controller.requestMint(envelope, 100);
+        _assertPendingMintTotals(pending_id, 100, 1);
+
+        bytes32 second_id = controller.requestMint(envelope, 60);
+        _assertTrue(first_id != second_id, "distinct escrow ids");
+        _assertPendingMintTotals(pending_id, 160, 2);
+    }
+
+    function _assertPendingMintTotals(bytes32 pending_id, uint256 atoms, uint256 count) private view {
+        _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), atoms, "escrowed asset total");
+        _assertEq(controller.requested_mint_atoms_by_pending_id(pending_id), atoms, "requested pending total");
+        _assertEq(controller.unresolved_mint_escrow_count(), count, "unresolved escrows");
+        _assertEq(controller.released_atoms_by_asset(ASSET_ID), 0, "released asset");
+        _assertEq(controller.released_mint_atoms_by_pending_id(pending_id), 0, "released pending");
+    }
+
+    function testEscrowViewIsolatesEpochsAfterRelease() public {
+        vm.warp(1_000);
+        MarketOpsEnvelope memory first = _envelope(1, 1_100, 1_600, 950, 8_300);
+        MarketOpsEnvelope memory second = _envelope(2, 1_100, 1_600, 950, 8_300);
+        bytes32 first_id = adapter.submitEnvelope(first, ENVELOPE_HASH);
+        bytes32 second_id = adapter.submitEnvelope(second, ENVELOPE_HASH);
+        vm.warp(1_100);
+        adapter.finalizeEnvelope(first_id);
+        adapter.finalizeEnvelope(second_id);
+
+        _assertEq(_pendingEscrowAtoms(bytes32(0)), 0, "unknown id");
+        _assertEq(_pendingEscrowAtoms(first_id), 0, "empty first epoch");
+        _assertEq(_pendingEscrowAtoms(second_id), 0, "empty second epoch");
+
+        bytes32 escrow_id = controller.requestMint(first, 100);
+        controller.requestMint(second, 70);
+        _assertEq(_pendingEscrowAtoms(first_id), 100, "first escrow");
+        _assertEq(_pendingEscrowAtoms(second_id), 70, "second escrow");
+        _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), 170, "combined escrow");
+
+        _attest(first_id, escrow_id, bytes32(uint256(0x5555)), 500e8, 0);
+        controller.releaseMint(first, escrow_id, _settledProof(500e8));
+        _assertEq(_pendingEscrowAtoms(first_id), 0, "first released");
+        _assertEq(_pendingEscrowAtoms(second_id), 70, "second unchanged");
+        _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), 70, "remaining escrow");
+
+        vm.warp(1_601);
+        _assertEq(_pendingEscrowAtoms(second_id), 70, "second still escrowed after expiry");
+    }
+
     function testRequestMintRespectsCap() public {
         (MarketOpsEnvelope memory envelope,) = _acceptedEnvelope(1, 50);
 
@@ -88,6 +138,25 @@ contract MintControllerTest {
 
         _assertEq(asset.balanceOf(address(controller)), 0, "controller balance");
         _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), 0, "escrowed");
+    }
+
+    function testRemainingMintTracksRequestsNotReleases() public {
+        _assertEq(_remainingMintAtoms(bytes32(0)), 0, "unknown pending id");
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
+        _assertEq(_remainingMintAtoms(pending_id), 8_300, "initial capacity");
+
+        bytes32 escrow_id = controller.requestMint(envelope, 100);
+        _assertEq(_remainingMintAtoms(pending_id), 8_200, "after request");
+        _attest(pending_id, escrow_id, bytes32(uint256(0x5555)), 500e8, 0);
+        controller.releaseMint(envelope, escrow_id, _settledProof(500e8));
+        _assertEq(_remainingMintAtoms(pending_id), 8_200, "after release");
+
+        _expectRequestRevert(envelope, 8_201);
+        _assertEq(_remainingMintAtoms(pending_id), 8_200, "after rejected request");
+
+        vm.warp(1_601);
+        _assertEq(_remainingMintAtoms(pending_id), 0, "expired capacity");
+        _assertEq(controller.requested_mint_atoms_by_pending_id(pending_id), 100, "historical requests");
     }
 
     function testReleaseMintOnSettlement() public {
@@ -105,6 +174,27 @@ contract MintControllerTest {
         _assertEq(controller.released_atoms_by_asset(ASSET_ID), 100, "released asset");
         _assertEq(controller.released_mint_atoms_by_pending_id(pending_id), 100, "released pending");
         _assertEq(controller.settled_value_usd_e8_by_pending_id(pending_id), 500e8, "settled value");
+    }
+
+    function testTwoReleasesAccumulateSettlementValue() public {
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
+        bytes32 first_escrow_id = controller.requestMint(envelope, 100);
+        bytes32 second_escrow_id = controller.requestMint(envelope, 100);
+
+        _attest(pending_id, first_escrow_id, bytes32(uint256(0x5555)), 500e8, 0);
+        controller.releaseMint(envelope, first_escrow_id, _settledProof(500e8));
+        _assertEq(controller.settled_value_usd_e8_by_pending_id(pending_id), 500e8, "first settlement");
+        _assertEq(controller.unresolved_mint_escrow_count(), 1, "one escrow remaining");
+
+        MintController.SettlementProof memory second_proof = _settledProof(600e8);
+        second_proof.proof_hash = bytes32(uint256(0x6666));
+        _attest(pending_id, second_escrow_id, second_proof.proof_hash, 600e8, 0);
+        controller.releaseMint(envelope, second_escrow_id, second_proof);
+        _assertEq(controller.settled_value_usd_e8_by_pending_id(pending_id), 1100e8, "total settlement");
+        _assertEq(controller.released_mint_atoms_by_pending_id(pending_id), 200, "released pending");
+        _assertEq(controller.unresolved_mint_escrow_count(), 0, "all escrows resolved");
+        _assertEq(asset.balanceOf(address(this)), 200, "beneficiary balance");
+        _assertEq(asset.balanceOf(address(controller)), 0, "controller balance");
     }
 
     function testFabricatedBeneficiarySettlementIsRejectedWithoutVerifierRecord() public {
@@ -191,6 +281,39 @@ contract MintControllerTest {
         _assertEq(controller.settlement_verifier_code_hash(), address(replacement).codehash, "rotated code hash");
     }
 
+    function testCancellationClearsVerifierAndRestartsDelay() public {
+        IMintSettlementVerifier replacement = new MintMockSettlementVerifier();
+        bytes32 code_hash = address(replacement).codehash;
+
+        vm.warp(1_000);
+        controller.scheduleSettlementVerifierRotation(replacement, code_hash);
+        _assertEq(controller.pending_settlement_verifier_code_hash(), code_hash, "pending code hash");
+        uint64 first_activation = controller.pending_settlement_verifier_activates_at();
+
+        vm.warp(1_001);
+        controller.cancelSettlementVerifierRotation();
+        _assertEq(address(controller.pending_settlement_verifier()), address(0), "pending verifier");
+        _assertEq(controller.pending_settlement_verifier_code_hash(), bytes32(0), "stale pending code hash");
+        _assertEq(controller.pending_settlement_verifier_activates_at(), 0, "pending activation");
+        _assertEq(address(controller.settlement_verifier()), address(settlement_verifier), "active verifier");
+
+        controller.scheduleSettlementVerifierRotation(replacement, code_hash);
+        _assertEq(controller.pending_settlement_verifier_activates_at(), first_activation + 1, "restarted delay");
+        vm.warp(first_activation);
+        try controller.activateSettlementVerifierRotation() {
+            revert("activated at cancelled deadline");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(
+                MintController.SettlementVerifierRotationNotReady.selector, first_activation, first_activation + 1
+            );
+            _assertEq(keccak256(reason), keccak256(expected), "expected timelock rejection");
+        }
+
+        vm.warp(first_activation + 1);
+        controller.activateSettlementVerifierRotation();
+        _assertEq(address(controller.settlement_verifier()), address(replacement), "rotated verifier");
+    }
+
     function testReleaseMintRevertsWithoutSettlement() public {
         (MarketOpsEnvelope memory envelope,) = _acceptedEnvelope(1, 8_300);
         bytes32 escrow_id = controller.requestMint(envelope, 100);
@@ -247,6 +370,22 @@ contract MintControllerTest {
         );
 
         _assertEq(asset.balanceOf(address(this)), 100, "released against locked liquidity");
+    }
+
+    function _remainingMintAtoms(bytes32 pending_id) private view returns (uint256) {
+        (bool success, bytes memory result) =
+            address(controller).staticcall(abi.encodeWithSignature("remainingMintAtoms(bytes32)", pending_id));
+        _assertTrue(success, "remainingMintAtoms call failed");
+        _assertEq(result.length, 32, "remainingMintAtoms return length");
+        return abi.decode(result, (uint256));
+    }
+
+    function _pendingEscrowAtoms(bytes32 pending_id) private view returns (uint256) {
+        (bool success, bytes memory data) =
+            address(controller).staticcall(abi.encodeWithSignature("pendingEscrowAtoms(bytes32)", pending_id));
+        _assertTrue(success, "pendingEscrowAtoms call failed");
+        _assertEq(data.length, 32, "pendingEscrowAtoms return length");
+        return abi.decode(data, (uint256));
     }
 
     function _acceptedEnvelope(uint64 epoch, uint256 max_mint_atoms)

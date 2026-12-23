@@ -14,6 +14,7 @@ interface ThresholdMintVm {
     function addr(uint256 private_key) external returns (address);
     function sign(uint256 private_key, bytes32 digest) external returns (uint8 v, bytes32 r, bytes32 s);
     function expectRevert() external;
+    function expectRevert(bytes calldata revert_data) external;
 }
 
 contract ThresholdMintSettlementVerifierTest {
@@ -71,23 +72,97 @@ contract ThresholdMintSettlementVerifierTest {
         _assertEq(proceeds, 100, "certified proceeds");
         _assertEq(liquidity, 0, "certified liquidity");
 
-        controller.releaseMint(
-            envelope,
-            escrow_id,
-            MintController.SettlementProof({
-                recipient: address(this),
-                settled_proceeds_usd_e8: 100,
-                locked_liquidity_usd_e8: 0,
-                proceeds_settled: true,
-                liquidity_locked: false,
-                proof_hash: proof_hash
-            })
-        );
+        controller.releaseMint(envelope, escrow_id, _settledProof(proof_hash));
         _assertEq(token.balanceOf(address(this)), 100, "released balance");
         _assertEq(token.balanceOf(address(controller)), 0, "escrow drained once");
 
         vm.expectRevert();
         verifier.submitSettlementCertificate(certificate, _signatures(digest, 3));
+    }
+
+    function testLiquidityOnlySettlementPreservesValue() public {
+        bytes32 escrow_id = controller.requestMint(envelope, 100);
+        ThresholdMintSettlementVerifier.SettlementCertificate memory certificate = _certificate(escrow_id);
+        certificate.settled_proceeds_usd_e8 = 0;
+        certificate.locked_liquidity_usd_e8 = 100;
+        bytes32 digest = verifier.certificateDigest(certificate);
+        bytes32 proof_hash = verifier.submitSettlementCertificate(certificate, _signatures(digest, 3));
+
+        (uint256 proceeds, uint256 liquidity) =
+            verifier.verifiedSettlement(PENDING_ID, escrow_id, address(this), 100, proof_hash);
+        _assertEq(proceeds, 0, "liquidity-only proceeds");
+        _assertEq(liquidity, 100, "certified liquidity");
+
+        certificate.locked_liquidity_usd_e8 = 0;
+        try verifier.certificateDigest(certificate) {
+            revert("zero settlement accepted");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(
+                ThresholdMintSettlementVerifier.ZeroAmount.selector, bytes32("settlement_value")
+            );
+            require(keccak256(reason) == keccak256(expected), "unexpected settlement error");
+        }
+    }
+
+    function testCertificationSurvivesReleaseAndDuplicate() public {
+        bytes32 escrow_id = controller.requestMint(envelope, 100);
+        ThresholdMintSettlementVerifier.SettlementCertificate memory certificate = _certificate(escrow_id);
+        bytes32 id = verifier.settlementId(certificate);
+        bytes32 digest = verifier.certificateDigest(certificate);
+        require(!_isCertified(id), "certified before submission");
+
+        vm.expectRevert(abi.encodeWithSelector(ThresholdMintSettlementVerifier.InvalidSignatureCount.selector, 2, 3));
+        verifier.submitSettlementCertificate(certificate, _signatures(digest, 2));
+        require(!_isCertified(id), "certified below quorum");
+
+        bytes[] memory signatures = _signatures(digest, 3);
+        require(verifier.submitSettlementCertificate(certificate, signatures) == id, "wrong settlement id");
+        require(_isCertified(id), "not certified at quorum");
+
+        vm.expectRevert(abi.encodeWithSelector(ThresholdMintSettlementVerifier.SettlementAlreadyCertified.selector, id));
+        verifier.submitSettlementCertificate(certificate, signatures);
+        require(_isCertified(id), "duplicate cleared certification");
+
+        controller.releaseMint(envelope, escrow_id, _settledProof(id));
+        _assertEq(token.balanceOf(address(this)), 100, "released balance");
+        require(_isCertified(id), "release cleared certification");
+        require(!_isCertified(bytes32(0)), "zero hash certified");
+    }
+
+    function testCertifiedEscrowConservation() public {
+        _assertEq(controller.remainingMintAtoms(PENDING_ID), 1_000, "initial cap");
+        bytes32 first = controller.requestMint(envelope, 100);
+        bytes32 second = controller.requestMint(envelope, 100);
+        _assertEq(controller.pendingEscrowAtoms(PENDING_ID), 200, "both pending");
+        _assertEq(controller.remainingMintAtoms(PENDING_ID), 800, "capacity after requests");
+
+        ThresholdMintSettlementVerifier.SettlementCertificate memory certificate = _certificate(first);
+        bytes32 digest = verifier.certificateDigest(certificate);
+        bytes32 id = verifier.submitSettlementCertificate(certificate, _signatures(digest, 3));
+        require(_isCertified(id), "first not certified");
+        MintController.SettlementProof memory proof = _settledProof(id);
+
+        vm.expectRevert(abi.encodeWithSelector(MintController.MissingSettlementProof.selector));
+        controller.releaseMint(envelope, second, proof);
+        _assertEq(controller.pendingEscrowAtoms(PENDING_ID), 200, "wrong escrow reduced pending");
+        _assertEq(token.balanceOf(address(this)), 0, "wrong escrow paid out");
+
+        controller.releaseMint(envelope, first, proof);
+        vm.expectRevert(abi.encodeWithSelector(MintController.EscrowAlreadyReleased.selector, first));
+        controller.releaseMint(envelope, first, proof);
+
+        require(_isCertified(id), "certification lost");
+        _assertEq(controller.pendingEscrowAtoms(PENDING_ID), 100, "second still pending");
+        _assertEq(controller.remainingMintAtoms(PENDING_ID), 800, "release restored capacity");
+        _assertEq(token.balanceOf(address(this)), 100, "recipient paid once");
+        _assertEq(token.balanceOf(address(controller)), 100, "second escrow retained");
+    }
+
+    function _isCertified(bytes32 id) private view returns (bool) {
+        (bool success, bytes memory data) =
+            address(verifier).staticcall(abi.encodeWithSignature("isSettlementCertified(bytes32)", id));
+        require(success && data.length == 32, "missing certification view");
+        return abi.decode(data, (bool));
     }
 
     function testUnderQuorumDuplicateRejectedReceiptAndTamperingCannotRelease() public {
@@ -221,18 +296,18 @@ contract ThresholdMintSettlementVerifierTest {
 
     function _expectReleaseRevert(bytes32 escrow_id, bytes32 proof_hash) private {
         vm.expectRevert();
-        controller.releaseMint(
-            envelope,
-            escrow_id,
-            MintController.SettlementProof({
-                recipient: address(this),
-                settled_proceeds_usd_e8: 100,
-                locked_liquidity_usd_e8: 0,
-                proceeds_settled: true,
-                liquidity_locked: false,
-                proof_hash: proof_hash
-            })
-        );
+        controller.releaseMint(envelope, escrow_id, _settledProof(proof_hash));
+    }
+
+    function _settledProof(bytes32 proof_hash) private view returns (MintController.SettlementProof memory) {
+        return MintController.SettlementProof({
+            recipient: address(this),
+            settled_proceeds_usd_e8: 100,
+            locked_liquidity_usd_e8: 0,
+            proceeds_settled: true,
+            liquidity_locked: false,
+            proof_hash: proof_hash
+        });
     }
 
     function _signatures(bytes32 digest, uint256 count) private returns (bytes[] memory signatures) {
