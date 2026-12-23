@@ -356,6 +356,21 @@ contract MintController {
         _emitMintEscrowReleased(escrow_id, pending_id, escrow, proof.proof_hash, verified);
     }
 
+    /// @notice Live request capacity in atoms. Escrow releases do not replenish it.
+    function remainingMintAtoms(bytes32 pending_id) external view returns (uint256) {
+        if (address(bridge_adapter) == address(0)) {
+            return 0;
+        }
+        uint256 cap_atoms = bridge_adapter.mintCapAtoms(pending_id);
+        uint256 requested_atoms = requested_mint_atoms_by_pending_id[pending_id];
+        return cap_atoms > requested_atoms ? cap_atoms - requested_atoms : 0;
+    }
+
+    /// @notice Unreleased escrow for this envelope, even after expiry. This is not mint headroom.
+    function pendingEscrowAtoms(bytes32 pending_id) external view returns (uint256) {
+        return requested_mint_atoms_by_pending_id[pending_id] - released_mint_atoms_by_pending_id[pending_id];
+    }
+
     function getEscrow(bytes32 escrow_id) external view returns (MintEscrow memory) {
         return escrows[escrow_id];
     }
