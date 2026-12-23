@@ -2,6 +2,9 @@
 pragma solidity ^0.8.24;
 
 import {PFTLFinalityVerifierV1, ISP1Verifier} from "../src/PFTLFinalityVerifierV1.sol";
+import {ERC20BridgeVaultV2} from "../src/ERC20BridgeVaultV2.sol";
+import {DirectIngressFixture} from "./DirectIngressLimit.t.sol";
+import {Tier4MockToken} from "./PFUSDCTier4.t.sol";
 import {ExternalLaneExportFixture as F} from "./fixtures/ExternalLaneExportFixture.sol";
 
 contract LaneFixtureSP1 is ISP1Verifier {
@@ -12,7 +15,7 @@ contract LaneFixtureToken {}
 
 /// Decodes the public values the Rust side builds for one `external_lane_export_v1`
 /// packet through the real verifier, configured with the lane's derived route.
-contract ExternalLaneExportPublicValuesTest {
+contract ExternalLaneExportPublicValuesTest is DirectIngressFixture {
     PFTLFinalityVerifierV1 private verifier;
 
     function setUp() public {
@@ -70,6 +73,59 @@ contract ExternalLaneExportPublicValuesTest {
         require(d.packetDigest == F.PACKET_EVM_DIGEST, "packet_digest");
         require(d.withdrawalPacketHashCommitment == keccak256(F.PACKET_DIGEST), "packet_hash");
         require(d.proofNullifier == F.PROOF_NULLIFIER, "proof_nullifier");
+    }
+
+    function testLaneAmountPreservesHighWord() public view {
+        bytes memory data = F.PUBLIC_VALUES;
+        // Set bit 32 of tag 27's big-endian uint64, preserving the low word (1_000_000).
+        require(data[1069] == 0x00, "unexpected amount high word");
+        data[1069] = 0x01;
+
+        PFTLFinalityVerifierV1.DecodedEgress memory d = verifier.decodePublicValues(data);
+        require(d.amount == 4_295_967_296, "amount high word");
+        require(d.recipient == address(F.RECIPIENT), "recipient");
+    }
+
+    function testFuzzLaneWidthPreservesIngressIdentity(uint32 high) public {
+        if (high == 0) high = 1;
+        bytes memory data = F.PUBLIC_VALUES;
+        // Tag 27 stores the amount big-endian. Leave the fixture's low four bytes intact.
+        for (uint256 i; i < 4; ++i) {
+            data[1066 + i] = bytes4(high)[i];
+        }
+        uint256 low = 1_000_000;
+        uint256 decoded = verifier.decodePublicValues(data).amount;
+        require(decoded == (uint64(high) << 32) + low, "wrong lane amount");
+
+        // Widen before summing: the high word may be all ones. Fund the replay too.
+        (Tier4MockToken token, ERC20BridgeVaultV2 vault) = fundedVault(decoded + 2 * low);
+        bytes32 nonce = bytes32(uint256(1));
+        bytes32 route = keccak256("direct ingress");
+        bytes32 lowId = vault.depositV2(low, "alice", nonce, route);
+        bytes32 fullId = vault.depositV2(decoded, "alice", nonce, route);
+        require(lowId != fullId, "amount collision");
+        checkDeposit(vault, lowId, low, route);
+        checkDeposit(vault, fullId, decoded, route);
+        require(token.balanceOf(address(vault)) == decoded + low, "wrong custody");
+        require(token.balanceOf(address(this)) == low, "replay not funded");
+
+        bytes32 accumulator = vault.depositAccumulator();
+        try vault.depositV2(low, "alice", nonce, route) {
+            revert("replay accepted");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(ERC20BridgeVaultV2.DuplicateDeposit.selector, lowId);
+            require(keccak256(reason) == keccak256(expected), "wrong replay error");
+        }
+        require(vault.depositAccumulator() == accumulator, "accumulator changed");
+        require(token.balanceOf(address(vault)) == decoded + low, "vault balance changed");
+        require(token.balanceOf(address(this)) == low, "depositor balance changed");
+    }
+
+    function checkDeposit(ERC20BridgeVaultV2 vault, bytes32 id, uint256 expected, bytes32 route) private view {
+        require(vault.depositSeen(id), "missing deposit");
+        (address depositor, bool refunded, uint256 amount, bytes32 binding) = vault.refundableDeposits(id);
+        require(depositor == address(this) && !refunded, "not refundable");
+        require(amount == expected && binding == route, "wrong refund record");
     }
 
     function testLaneExportPublicValuesRefuseAnyTrailingByte() public {
