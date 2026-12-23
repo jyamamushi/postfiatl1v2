@@ -12,6 +12,12 @@ contract L1MockToken is IERC20BridgeTokenV2 {
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
 
+    bool private shortCredit;
+
+    function setShortCredit(bool enabled) external {
+        shortCredit = enabled;
+    }
+
     function mint(address to, uint256 amount) external {
         balanceOf[to] += amount;
     }
@@ -23,7 +29,7 @@ contract L1MockToken is IERC20BridgeTokenV2 {
 
     function transfer(address to, uint256 amount) external returns (bool) {
         balanceOf[msg.sender] -= amount;
-        balanceOf[to] += amount;
+        balanceOf[to] += shortCredit ? amount - 1 : amount;
         return true;
     }
 
@@ -116,6 +122,28 @@ contract ERC20BridgeVaultL1Test {
         require(vault.totalObligations() == 1_000_000, "obligations delta mismatch");
     }
 
+    function testTwoDepositsSumObligations() public {
+        string memory recipient = "pf1lanecrecipient";
+        bytes32 routeBinding = keccak256("ethereum-sepolia-usdc-v1-route-binding");
+        token.mint(address(this), 42);
+        token.approve(address(vault), 42);
+        require(vault.totalObligations() == 0, "initial obligations");
+        require(token.balanceOf(address(vault)) == 0, "initial vault balance");
+        require(token.balanceOf(address(this)) == 42, "initial depositor balance");
+
+        bytes32 first = vault.depositV2(17, recipient, bytes32(uint256(1)), routeBinding);
+        require(vault.totalObligations() == 17, "first deposit obligations");
+        require(token.balanceOf(address(vault)) == 17, "first deposit vault balance");
+        require(token.balanceOf(address(this)) == 25, "first deposit depositor balance");
+
+        bytes32 second = vault.depositV2(25, recipient, bytes32(uint256(2)), routeBinding);
+        require(vault.totalObligations() == 42, "obligations must sum both deposits");
+        require(token.balanceOf(address(vault)) == 42, "final vault balance");
+        require(token.balanceOf(address(this)) == 0, "final depositor balance");
+        require(first != second, "duplicate deposit id");
+        require(vault.depositSeen(first) && vault.depositSeen(second), "missing deposit record");
+    }
+
     function testDepositStorageMatchesFrozenGuestDecode() public {
         uint256 amount = 25_000_000;
         string memory recipient = "pf1mainnetcampaignrecipient";
@@ -173,12 +201,95 @@ contract ERC20BridgeVaultL1Test {
         require(WITHDRAW_RECIPIENT != address(this), "withdrawal recipient must differ from depositor");
     }
 
+    function _attemptShortCredit() private {
+        token.setShortCredit(true);
+        try vault.withdrawWithProof(bytes(""), bytes("")) {
+            revert("short credit accepted");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(
+                ERC20BridgeVaultL1.UnexpectedTokenBalanceDelta.selector, WITHDRAW_AMOUNT, 399_999
+            );
+            require(keccak256(reason) == keccak256(expected), "wrong short-credit error");
+        }
+        token.setShortCredit(false);
+    }
+
+    function testShortCreditReplayConservation() public {
+        _fundVaultThroughDeposit(1_000_000);
+        bytes32 withdrawal = keccak256("l1-withdrawal");
+        bytes32 burn = keccak256("l1-burn");
+        bytes32 fresh = keccak256("unused");
+
+        _attemptShortCredit();
+        require(vault.totalObligations() == 1_000_000, "lost obligations");
+        require(token.balanceOf(address(vault)) == 1_000_000, "lost backing");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == 0, "partial credit survived");
+        require(!_replayBlocked(withdrawal, burn), "failed payout blocked retry");
+
+        vault.withdrawWithProof("", "");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == 400_000, "wrong credit");
+        require(vault.totalObligations() == 600_000, "wrong obligations");
+        require(token.balanceOf(address(vault)) == 600_000, "wrong backing");
+        require(_replayBlocked(withdrawal, burn), "used pair allowed");
+        require(_replayBlocked(withdrawal, fresh), "used withdrawal allowed");
+        require(_replayBlocked(fresh, burn), "used burn allowed");
+        require(!_replayBlocked(fresh, fresh), "fresh pair blocked");
+    }
+
+    function testShortCreditRollsBackBothCommitments() public {
+        _fundVaultThroughDeposit(1_000_000);
+        bytes32 withdrawal = keccak256("l1-withdrawal");
+        bytes32 burn = keccak256("l1-burn");
+
+        _attemptShortCredit();
+        require(vault.totalObligations() == 1_000_000, "obligations not restored");
+        require(token.balanceOf(address(vault)) == 1_000_000, "vault debit not reverted");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == 0, "recipient credit not reverted");
+        require(!vault.consumedWithdrawalIdCommitment(withdrawal), "withdrawal consumed on revert");
+        require(!vault.consumedBurnTxIdCommitment(burn), "burn consumed on revert");
+
+        vault.withdrawWithProof(bytes(""), bytes(""));
+        require(vault.totalObligations() == 600_000, "retry obligations mismatch");
+        require(token.balanceOf(address(vault)) == 600_000, "retry vault balance mismatch");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == WITHDRAW_AMOUNT, "retry recipient balance mismatch");
+        require(vault.consumedWithdrawalIdCommitment(withdrawal), "retry did not consume withdrawal");
+        require(vault.consumedBurnTxIdCommitment(burn), "retry did not consume burn");
+    }
+
     function testWithdrawalReplayRevertsNegativeTest() public {
         _fundVaultThroughDeposit(1_000_000);
         vault.withdrawWithProof(bytes(""), bytes(""));
         try vault.withdrawWithProof(bytes(""), bytes("")) {
             revert("withdrawal replay accepted");
         } catch {}
+    }
+
+    function testReplayViewSeparatesBothCommitments() public {
+        bytes32 W = keccak256("l1-withdrawal");
+        bytes32 B = keccak256("l1-burn");
+        bytes32 F = keccak256("fresh");
+
+        require(!_replayBlocked(W, B), "initial pair blocked");
+        try vault.withdrawWithProof(bytes(""), bytes("")) {
+            revert("unfunded withdrawal accepted");
+        } catch {}
+        require(!_replayBlocked(W, B), "reverted withdrawal blocked");
+
+        _fundVaultThroughDeposit(1_000_000);
+        vault.withdrawWithProof(bytes(""), bytes(""));
+        require(_replayBlocked(W, B), "replay not blocked");
+        require(_replayBlocked(W, F), "withdrawal alone not blocked");
+        require(_replayBlocked(F, B), "burn alone not blocked");
+        require(!_replayBlocked(F, F), "fresh pair blocked");
+        require(!_replayBlocked(B, W), "commitment domains mixed");
+        require(vault.totalObligations() == 600_000, "withdrawal obligations mismatch");
+    }
+
+    function _replayBlocked(bytes32 withdrawal, bytes32 burn) private view returns (bool) {
+        (bool success, bytes memory data) = address(vault)
+            .staticcall(abi.encodeWithSignature("withdrawalReplayBlocked(bytes32,bytes32)", withdrawal, burn));
+        require(success && data.length == 32, "missing replay view");
+        return abi.decode(data, (bool));
     }
 
     function _fundVaultThroughDeposit(uint256 amount) private {

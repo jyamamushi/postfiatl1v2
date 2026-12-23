@@ -112,6 +112,12 @@ contract WETHBridgeVaultL1 {
         emit OwnershipTransferred(address(0), initialOwner);
     }
 
+    /// @notice Returns required WETH backing and the actual balance, including dust, both in wei.
+    function backingWei() external view returns (uint256 requiredWei, uint256 heldWei) {
+        requiredWei = totalObligations * WETH_WEI_PER_PFETH_ATOM;
+        heldWei = token.balanceOf(address(this));
+    }
+
     function transferOwnership(address newOwner) external onlyOwner {
         if (newOwner == address(0)) revert ZeroAddress("owner");
         emit OwnershipTransferred(owner, newOwner);
