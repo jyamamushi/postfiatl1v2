@@ -194,14 +194,16 @@ def abi_uint(data: bytes, what: str, bits: int = 256) -> int:
 def abi_string(data: bytes, what: str) -> str:
     if len(data) < 64 or len(data) % 32:
         raise PftTokenRefused(f"{what}: not an ABI-encoded string")
-    offset = int.from_bytes(data[:32], "big")
-    if offset % 32 or offset + 32 > len(data):
-        raise PftTokenRefused(f"{what}: the string offset is out of range")
-    length = int.from_bytes(data[offset : offset + 32], "big")
-    if offset + 32 + length > len(data):
-        raise PftTokenRefused(f"{what}: the string length is out of range")
+    if int.from_bytes(data[:32], "big") != 32:
+        raise PftTokenRefused(f"{what}: the string offset must be 32")
+    length = int.from_bytes(data[32:64], "big")
+    padded_length = (length + 31) // 32 * 32
+    if len(data) != 64 + padded_length:
+        raise PftTokenRefused(f"{what}: the string length does not match the frame")
+    if any(data[64 + length :]):
+        raise PftTokenRefused(f"{what}: nonzero string padding")
     try:
-        return data[offset + 32 : offset + 32 + length].decode("utf-8")
+        return data[64 : 64 + length].decode("utf-8")
     except UnicodeDecodeError:
         raise PftTokenRefused(f"{what}: the string is not UTF-8") from None
 
