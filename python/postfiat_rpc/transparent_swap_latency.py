@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 import json
+import math
 from threading import Event, Lock
 import time
 from typing import Any, Callable, Iterator, Mapping, TypeVar
@@ -191,6 +192,15 @@ class TransparentSwapFleetSession:
         return result, proposer, next_parent
 
 
+def _validate_wait_budget(
+    timeout_seconds: float, initial_wait_seconds: float, max_wait_seconds: float
+) -> None:
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise ValueError("propagation timeout must be positive and finite")
+    if not 0 < initial_wait_seconds <= max_wait_seconds < math.inf:
+        raise ValueError("adaptive wait bounds are invalid")
+
+
 def wait_for_certified_parent_six(
     session: TransparentSwapFleetSession,
     target: CertifiedParent,
@@ -212,10 +222,7 @@ def wait_for_certified_parent_six(
     retried or resubmitted.
     """
 
-    if timeout_seconds <= 0:
-        raise ValueError("propagation timeout must be positive")
-    if initial_wait_seconds <= 0 or max_wait_seconds < initial_wait_seconds:
-        raise ValueError("adaptive wait bounds are invalid")
+    _validate_wait_budget(timeout_seconds, initial_wait_seconds, max_wait_seconds)
     wait = wait or (lambda seconds: Event().wait(seconds))
     started = clock()
     deadline = started + timeout_seconds
@@ -333,10 +340,7 @@ def wait_for_certified_parent_six_independent(
 
     if len(session.clients) != 6 or set(session.clients) != set(session.validators):
         raise ValueError("independent propagation wait requires exactly six topology clients")
-    if timeout_seconds <= 0:
-        raise ValueError("propagation timeout must be positive")
-    if initial_wait_seconds <= 0 or max_wait_seconds < initial_wait_seconds:
-        raise ValueError("adaptive wait bounds are invalid")
+    _validate_wait_budget(timeout_seconds, initial_wait_seconds, max_wait_seconds)
     started = clock()
     deadline = started + timeout_seconds
     cancelled = Event()
