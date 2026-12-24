@@ -532,7 +532,10 @@ def _extract_evidence_rows(model_request: Mapping[str, Any]) -> dict[str, Any]:
         if start < 0:
             raise ValueError("model request has no VALIDATOR DATA section")
         rows, _ = json.JSONDecoder().raw_decode(content[start + len(marker) :].lstrip())
-        return {row["validator_id"]: row for row in rows}
+        by_validator = {row["validator_id"]: row for row in rows}
+        if len(by_validator) != len(rows):
+            raise ValueError("duplicate evidence validator ID")
+        return by_validator
     raise ValueError("model request has no user message")
 
 
@@ -605,10 +608,14 @@ def build_registry(
         ).encode()
     )
     score_by_key = dict(score_rows)
+    if len(score_by_key) != len(score_rows):
+        raise ValueError("duplicate score master key")
 
     validator_map = _load_json(round_dir / "inputs/validator_map.json")
     evidence_rows = _extract_evidence_rows(_load_json(round_dir / "inputs/model_request.json"))
     vid_by_master = {rec["master_key"]: vid for vid, rec in validator_map.items()}
+    if len(vid_by_master) != len(validator_map):
+        raise ValueError("duplicate validator map master key")
 
     receipts_doc = _load_json(receipts_path)
     receipts = receipts_doc["receipts"]
