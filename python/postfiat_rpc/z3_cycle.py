@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 from datetime import datetime
 from pathlib import Path
@@ -132,15 +133,17 @@ def same(actual: Any, expected: Any, label: str) -> None:
 
 
 def public(value: Any) -> None:
-    """Reject sensitive field names without including their values in errors."""
+    """Reject sensitive data and nonfinite numbers without echoing values."""
     if isinstance(value, dict):
         for key, item in value.items():
             require(isinstance(key, str) and not SECRET.search(key),
                     "forbidden signer/secret field in public artifact")
             public(item)
-    elif isinstance(value, list):
+    elif isinstance(value, (list, tuple)):
         for item in value:
             public(item)
+    elif isinstance(value, float):
+        require(math.isfinite(value), "nonfinite JSON number")
     elif isinstance(value, str):
         require("PRIVATE KEY" not in value and not SECRET.search(value),
                 "forbidden signer/secret text in public artifact")
@@ -160,11 +163,17 @@ def public_path(root: Path, name: str) -> Path:
     return path
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), "duplicate JSON key")
+    return obj
+
+
 def read_json(path: Path) -> Any:
     require(not SECRET.search(str(path)) and not path.is_symlink(),
             "signer paths and symlinks are not public JSON inputs")
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
     except (OSError, ValueError):
         raise CycleError("missing or invalid public JSON artifact") from None
     public(value)
@@ -181,7 +190,7 @@ def artifact_bytes(root: Path, name: str) -> bytes:
     require(bool(raw), "empty artifact")
     if path.suffix == ".json":
         try:
-            public(json.loads(raw))
+            public(json.loads(raw, object_pairs_hook=_unique_object))
         except (ValueError, UnicodeError):
             raise CycleError("invalid or non-public JSON artifact") from None
     return raw
