@@ -18,7 +18,7 @@ from unittest import mock
 
 from postfiat_rpc import pft_token
 
-TOKEN = "0x18fE4ca51A0cE042688D5A54917319d03B527D92"
+TOKEN = "0x00000000000000000000000000000000000000bB"
 TREASURY = "0x7424F4F4A620d37CFB54A4558a1Ec7f60b71A0CB"
 OTHER = "0x00000000000000000000000000000000000000aa"
 SUPPLY = 100_000_000_000_000_000
@@ -156,6 +156,32 @@ class PftTokenTests(unittest.TestCase):
         self.assertEqual(pft_token.units_to_decimal(7, 0), "7")
         self.assertEqual(pft_token.read_token_state(record=self.record)["total_supply_pft"], "100000000000")
 
+    def test_metadata_frames_are_canonical(self) -> None:
+        frame = abi_string("A")
+        malformed = {
+            "zero offset": "0x" + word(0) + word(0),
+            "displaced tail": "0x" + word(64) + word(0) + word(1) + "41" + "00" * 31,
+            "extra word": frame + word(0),
+            "nonzero padding": frame[:-2] + "01",
+            "truncated": "0x" + word(32) + word(1),
+            "invalid UTF-8": "0x" + word(32) + word(1) + "ff" + "00" * 31,
+        }
+        for field in ("name", "symbol"):
+            selector = pft_token.SELECTORS[field]
+            for case, answer in malformed.items():
+                with self.subTest(field=field, case=case):
+                    self.base.overrides = {selector: answer}
+                    code, out, err = self.run_main("--record", str(self.record))
+                    self.assertEqual(code, 2)
+                    self.assertEqual(out, "")
+                    self.assertTrue(err.startswith("pft-token-refused: "), err)
+            for text in ("", "é" * 16, "a" * 33):
+                with self.subTest(field=field, text=text):
+                    self.base.overrides = {selector: abi_string(text)}
+                    code, out, err = self.run_main("--record", str(self.record))
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertEqual(json.loads(out)[field], text)
+
     def test_malformed_answers_exit_2(self) -> None:
         for selector, answer in (
             (pft_token.SELECTORS["decimals"], "0x" + word(256)),
@@ -191,12 +217,12 @@ class PftTokenTests(unittest.TestCase):
     def test_rpc_url_is_redacted_after_the_host(self) -> None:
         self.assertEqual(pft_token.redact_rpc_url("https://sepolia.base.org"), "https://sepolia.base.org")
         self.assertEqual(pft_token.redact_rpc_url("https://base.example/v2/KEY?x=1"), "https://base.example/…")
-        self.assertEqual(pft_token.redact_rpc_url("http://user:pw@127.0.0.1:8545"), "http://127.0.0.1:8545/…")
+        self.assertEqual(pft_token.redact_rpc_url("http://example@127.0.0.1:8545"), "http://127.0.0.1:8545/…")
         # An IPv6 host keeps its brackets, and any userinfo is marked hidden (#176).
         self.assertEqual(pft_token.redact_rpc_url("http://[::1]:8545"), "http://[::1]:8545")
         self.assertEqual(pft_token.redact_rpc_url("https://[2001:db8::1]/v2/KEY"), "https://[2001:db8::1]/…")
         self.assertEqual(pft_token.redact_rpc_url("https://:pw@base.example"), "https://base.example/…")
-        self.assertEqual(pft_token.redact_rpc_url("http://user:pw@[::1]:8545"), "http://[::1]:8545/…")
+        self.assertEqual(pft_token.redact_rpc_url("http://example@[::1]:8545"), "http://[::1]:8545/…")
         state = pft_token.read_token_state("http://[::1]:8545", record=self.record)
         self.assertEqual(state["rpc_url"], "http://[::1]:8545")
         state = pft_token.read_token_state("https://base.example/v2/KEY", record=self.record)
