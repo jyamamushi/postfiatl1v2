@@ -189,7 +189,21 @@ def nav_reserve_packet_id(asset_id: str, epoch: int, reserve_packet_hash: str) -
     return hasher.hexdigest()
 
 
+def _require_plain_ints(inputs: NavInputs, *fields: str) -> None:
+    for field in fields:
+        if type(getattr(inputs, field)) is not int:
+            raise ValueError(f"{field} must be a plain integer")
+
+
 def calculate_nav(inputs: NavInputs) -> dict[str, int]:
+    _require_plain_ints(
+        inputs,
+        "cash_micro_usd",
+        "broker_positions_micro_usd",
+        "liabilities_micro_usd",
+        "pending_redemptions_micro_usd",
+        "circulating_supply",
+    )
     gross_assets = inputs.cash_micro_usd + inputs.broker_positions_micro_usd
     gross_liabilities = inputs.liabilities_micro_usd + inputs.pending_redemptions_micro_usd
     verified_net_assets = gross_assets - gross_liabilities
@@ -211,6 +225,8 @@ def calculate_nav(inputs: NavInputs) -> dict[str, int]:
 
 
 def build_packet_and_operations(inputs: NavInputs) -> dict[str, Any]:
+    _require_plain_ints(inputs, "mint_amount", "redeem_amount")
+    nav = calculate_nav(inputs)
     if inputs.mint_amount <= 0:
         raise ValueError("mint amount must be positive")
     if inputs.redeem_amount <= 0:
@@ -220,7 +236,6 @@ def build_packet_and_operations(inputs: NavInputs) -> dict[str, Any]:
     if inputs.redeem_amount > inputs.mint_amount:
         raise ValueError("redeem amount cannot exceed minted amount in this example")
 
-    nav = calculate_nav(inputs)
     if nav["over_collateralization_remainder_micro_usd"] != 0:
         raise ValueError("native reserve operations require net assets exactly divisible by supply")
     asset_id = derived_asset_id(inputs.chain_id, inputs.issuer, inputs.asset_code)
