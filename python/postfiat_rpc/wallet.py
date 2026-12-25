@@ -4558,15 +4558,18 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
 
 def _write_private_text(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd, temporary = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             fd = -1
+            os.fchmod(handle.fileno(), 0o600)
             handle.write(value)
-    finally:
+        os.replace(temporary, path)
+    except BaseException:
         if fd >= 0:
             os.close(fd)
-    path.chmod(0o600)
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def _write_json_durable(path: Path, value: dict[str, Any]) -> None:
