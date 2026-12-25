@@ -70,6 +70,24 @@ contract MarketOpsVaultTest {
         vault.setVenue(VENUE_ID, address(venue));
     }
 
+    function testMaxBuyPriceFullRange() public {
+        uint256 max = type(uint256).max;
+        uint256 edge = max / 9_500;
+        uint256[9] memory inputs = [uint256(0), 1, 19, 20, 21, edge, edge + 1, max - 1, max];
+        for (uint256 i = 0; i < inputs.length; i++) {
+            uint256 x = inputs[i];
+            uint256 discount = x / 20 + (x % 20 == 0 ? 0 : 1);
+            _assertEq(vault.maxBuyPriceUsdE8(x), x - discount, "500 bps quote");
+        }
+
+        IERC20Minimal reserve = IERC20Minimal(address(reserve_token));
+        IBurnableToken token = IBurnableToken(address(asset));
+        MarketOpsVault noDiscount = new MarketOpsVault(reserve, token, address(this), 0, true);
+        MarketOpsVault fullDiscount = new MarketOpsVault(reserve, token, address(this), 10_000, true);
+        _assertEq(noDiscount.maxBuyPriceUsdE8(max), max, "0 bps quote");
+        _assertEq(fullDiscount.maxBuyPriceUsdE8(max), 0, "10000 bps quote");
+    }
+
     function testVaultBuysBelowPriceLimit() public {
         venue.setPriceUsdE8(470_000_000);
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);

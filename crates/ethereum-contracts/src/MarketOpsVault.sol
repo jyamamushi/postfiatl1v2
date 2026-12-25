@@ -228,7 +228,12 @@ contract MarketOpsVault {
     }
 
     function maxBuyPriceUsdE8(uint256 nav_floor_usd_e8) public view returns (uint256) {
-        return nav_floor_usd_e8 * (BPS - support_discount_bps) / BPS;
+        uint256 factor = BPS - support_discount_bps;
+        uint256 quotient = nav_floor_usd_e8 / BPS;
+        uint256 remainder = nav_floor_usd_e8 % BPS;
+        // factor <= BPS, so the first product is at most NAV and the second is below BPS^2.
+        // Only the remainder needs rounding. The sum is at most quotient * BPS + remainder = NAV.
+        return quotient * factor + (remainder * factor) / BPS;
     }
 
     function _validateExecutionEnvelope(MarketOpsEnvelope calldata envelope, BuyRoute calldata route, uint256 deadline)
