@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import socket
 import sys
 import time
@@ -80,8 +81,8 @@ def rpc_probe(endpoint: Endpoint, timeout_seconds: float = 5.0) -> RpcProbeResul
     connection, but exactly one status request is sent, on the first
     connection that succeeds.
     """
-    if timeout_seconds <= 0:
-        raise ValueError("timeout_seconds must be positive")
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be positive and finite")
     started = time.monotonic()
     deadline = started + timeout_seconds
     with _connect_first_reachable(endpoint, deadline) as stream:
@@ -148,9 +149,10 @@ def rpc_probe(endpoint: Endpoint, timeout_seconds: float = 5.0) -> RpcProbeResul
         raise RpcProbeError("malformed response: missing block_height")
     if not isinstance(tip, str) or not tip:
         raise RpcProbeError("malformed response: missing block_tip_hash")
-    if time.monotonic() > deadline:
+    finished = time.monotonic()
+    if finished > deadline:
         raise RpcProbeError("no response within timeout")
-    return RpcProbeResult(height, tip[:12], int((time.monotonic() - started) * 1000))
+    return RpcProbeResult(height, tip[:12], int((finished - started) * 1000))
 
 
 def main(argv: list[str] | None = None) -> int:
