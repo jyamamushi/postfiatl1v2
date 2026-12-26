@@ -5,6 +5,7 @@ import test from 'node:test';
 import {
   formatPftAtoms,
   normalizeQuoteForWasm,
+  parseDecimalAtoms,
   parsePftToAtoms,
   parseRpcJson,
   stringifyRpcJson,
@@ -28,6 +29,23 @@ test('extension parses decimal PFT inputs into exact BigInt atoms', () => {
   assert.equal(parsePftToAtoms('0'), 0n);
   assert.equal(parsePftToAtoms('-1'), 0n);
   assert.equal(parsePftToAtoms('abc'), 0n);
+});
+
+test('decimal atoms reject unsafe Numbers but preserve exact inputs', () => {
+  const exact = 9007199254740993n;
+  for (const decimals of [0, 6, 18]) {
+    for (const value of [2 ** 53, 1e18, Number(exact)]) {
+      assert.equal(parseDecimalAtoms(value, decimals), null);
+    }
+    const scale = 10n ** BigInt(decimals);
+    assert.equal(parseDecimalAtoms(Number.MAX_SAFE_INTEGER, decimals), BigInt(Number.MAX_SAFE_INTEGER) * scale);
+    assert.equal(parseDecimalAtoms('9007199254740993', decimals), exact * scale);
+    assert.equal(parseDecimalAtoms(exact, decimals), exact * scale);
+  }
+  assert.equal(parsePftToAtoms(1.25), 1_250_000n);
+  assert.equal(parsePftToAtoms('18446744073709.551615'), 18_446_744_073_709_551_615n);
+  assert.equal(parsePftToAtoms('18446744073709.551616'), 0n);
+  assert.equal(parsePftToAtoms(Number(exact)), 0n);
 });
 
 test('extension JSON and quote matching stay exact above Number.MAX_SAFE_INTEGER', () => {
