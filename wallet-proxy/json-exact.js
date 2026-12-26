@@ -106,9 +106,13 @@ function parseJsonPreservingUnsafeIntegers(text) {
 }
 
 function chooseCollisionFreeTagPrefix(text) {
+    // Only Unicode escapes can encode tag characters in JSON. Decode once
+    // for collision checks only; an extra match just reserves another tag.
+    const decoded = text.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) =>
+        String.fromCharCode(parseInt(hex, 16)));
     let prefix = '__pftl_bigint__:';
     let nonce = 0;
-    while (text.includes(prefix)) {
+    while (decoded.includes(prefix)) {
         nonce += 1;
         prefix = `__pftl_bigint_${nonce}__:`;
     }
