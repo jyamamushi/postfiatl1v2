@@ -13,6 +13,7 @@ import {PolicyRegistry} from "../src/PolicyRegistry.sol";
 
 interface MintVm {
     function warp(uint256 timestamp) external;
+    function expectRevert(bytes calldata revert_data) external;
 }
 
 contract MintControllerTest {
@@ -157,6 +158,45 @@ contract MintControllerTest {
         ) {
             revert("expected verifier replacement revert");
         } catch {}
+    }
+
+    function testRotationLastRepresentableSecond() public {
+        MintMockSettlementVerifier replacement = new MintMockSettlementVerifier();
+        uint64 max_time = type(uint64).max;
+        vm.warp(max_time - controller.SETTLEMENT_VERIFIER_ROTATION_DELAY_SECONDS());
+        controller.scheduleSettlementVerifierRotation(replacement, address(replacement).codehash);
+        _assertEq(controller.pending_settlement_verifier_activates_at(), max_time, "activation time");
+
+        vm.warp(max_time - 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(MintController.SettlementVerifierRotationNotReady.selector, max_time - 1, max_time)
+        );
+        controller.activateSettlementVerifierRotation();
+
+        vm.warp(max_time);
+        controller.activateSettlementVerifierRotation();
+        _assertEq(address(controller.settlement_verifier()), address(replacement), "rotated verifier");
+        _assertEq(controller.settlement_verifier_code_hash(), address(replacement).codehash, "rotated code hash");
+        _assertNoPendingRotation();
+    }
+
+    function testRotationFirstOverflowSecond() public {
+        MintMockSettlementVerifier replacement = new MintMockSettlementVerifier();
+        vm.warp(type(uint64).max - controller.SETTLEMENT_VERIFIER_ROTATION_DELAY_SECONDS() + 1);
+        vm.expectRevert(abi.encodeWithSelector(MintController.TimestampOverflow.selector));
+        controller.scheduleSettlementVerifierRotation(replacement, address(replacement).codehash);
+
+        _assertEq(address(controller.settlement_verifier()), address(settlement_verifier), "current verifier");
+        _assertEq(
+            controller.settlement_verifier_code_hash(), address(settlement_verifier).codehash, "current code hash"
+        );
+        _assertNoPendingRotation();
+    }
+
+    function _assertNoPendingRotation() private view {
+        _assertEq(address(controller.pending_settlement_verifier()), address(0), "pending verifier");
+        _assertEq(controller.pending_settlement_verifier_code_hash(), bytes32(0), "pending code hash");
+        _assertEq(controller.pending_settlement_verifier_activates_at(), 0, "pending activation time");
     }
 
     function testVerifierRotationRequiresExactCodeHashTimelockAndNoUnresolvedEscrow() public {
