@@ -144,6 +144,7 @@ export function formatPftAtoms(raw) {
 export function parseDecimalAtoms(input, decimals, maximum = null) {
   if (!['string', 'number', 'bigint'].includes(typeof input)
     || !Number.isInteger(decimals) || decimals < 0 || decimals > 18) return null;
+  if (Number.isInteger(input) && !Number.isSafeInteger(input)) return null;
   const text = String(input).trim();
   if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text)) return null;
   const [whole, fraction = ''] = text.split('.');
