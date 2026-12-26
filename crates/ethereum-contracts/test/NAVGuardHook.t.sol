@@ -100,6 +100,49 @@ contract NAVGuardHookTest {
         _assertEqUint64(observation.sequence, 2, "remove sequence");
     }
 
+    function testDepthStaleRollbackAndRefresh() public {
+        NAVGuardHook.DepthObservationInput memory add = NAVGuardHook.DepthObservationInput({
+            pool_id: POOL_ID, liquidity_delta: 1_000, liquidity_after: 101_000, depth_usd_e8: 500_000e8
+        });
+        NAVGuardHook.DepthObservationInput memory remove = NAVGuardHook.DepthObservationInput({
+            pool_id: POOL_ID, liquidity_delta: 250, liquidity_after: 100_750, depth_usd_e8: 498_000e8
+        });
+
+        vm.warp(1_300);
+        manager.afterAddLiquidity(add);
+        bytes32 root = hook.poolState(POOL_ID).depth_root;
+        _assertTrue(root != bytes32(0), "missing depth root");
+
+        vm.warp(1_301);
+        bytes32 stale = keccak256(abi.encodeWithSelector(NAVGuardHook.StalePFTLState.selector, POOL_ID, 1_301, 1_300));
+        try manager.afterAddLiquidity(add) {
+            revert("stale add accepted");
+        } catch (bytes memory reason) {
+            _assertEqBytes32(keccak256(reason), stale, "stale add error");
+        }
+        try manager.afterRemoveLiquidity(remove) {
+            revert("stale removal accepted");
+        } catch (bytes memory reason) {
+            _assertEqBytes32(keccak256(reason), stale, "stale removal error");
+        }
+        NAVGuardHook.PoolState memory state = hook.poolState(POOL_ID);
+        _assertEqUint(state.depth_count, 1, "stale depth count");
+        _assertEqUint(state.checkpoint_count, 1, "stale checkpoint count");
+        _assertEqBytes32(state.depth_root, root, "stale depth root");
+
+        bytes32 refreshed = keccak256("refreshed state");
+        hook.updatePFTLState(POOL_ID, refreshed);
+        manager.afterRemoveLiquidity(remove);
+        NAVGuardHook.DepthObservation memory latest = hook.latestDepthObservation(POOL_ID);
+        _assertEqUint64(latest.sequence, 2, "removal sequence");
+        _assertTrue(!latest.added, "removal direction");
+        _assertEqBytes32(latest.pftl_state_hash, refreshed, "removal state");
+        _assertEqUint(hook.poolState(POOL_ID).checkpoint_count, 2, "refreshed checkpoint count");
+        NAVGuardHook.DepthObservation memory prior = hook.depthObservationAt(POOL_ID, 0);
+        _assertEqUint64(prior.sequence, 1, "prior sequence");
+        _assertEqBytes32(prior.pftl_state_hash, PFTL_STATE_HASH, "prior state");
+    }
+
     function testStaleStateRejectionWorks() public {
         vm.warp(1_301);
         _assertTrue(!hook.isPFTLStateFresh(POOL_ID), "stale state");
