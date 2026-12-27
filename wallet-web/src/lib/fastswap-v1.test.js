@@ -64,6 +64,21 @@ test('JS FastSwap encoder matches the frozen Rust conformance vector', () => {
   assert.ok(bytesToHex(canonical).startsWith('50464641535453574150494e54454e54'));
 });
 
+test('FastSwap protocol_version must fit an unsigned 32-bit word', () => {
+  function encode(version) {
+    const intent = conformanceIntent();
+    intent.domain.chain.protocol_version = version;
+    return canonicalFastSwapIntentBytes(intent);
+  }
+
+  for (const value of [4294967297, '4294967297', 4294967296, -1, '-1', 1.5, '1.5', null, false, '', ' ', '0x1']) {
+    assert.throws(() => encode(value), /protocol_version/, String(value));
+  }
+  assert.deepEqual(encode('1'), encode(1));
+  assert.deepEqual(encode('4294967295'), encode(4294967295));
+  assert.notDeepEqual(encode(0), encode(4294967295));
+});
+
 test('JS FastSwap encoder fails closed on malleable party and object order', () => {
   const swapped = conformanceIntent();
   [swapped.party_0, swapped.party_1] = [swapped.party_1, swapped.party_0];
