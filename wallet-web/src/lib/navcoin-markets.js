@@ -10,7 +10,7 @@ function exactString(value, field, pattern) {
 }
 
 function boundedPrecision(value, field) {
-  const precision = Number(value);
+  const precision = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
   if (!Number.isSafeInteger(precision) || precision < 0 || precision > 18) {
     throw new Error(`${field} is outside the supported range`);
   }
