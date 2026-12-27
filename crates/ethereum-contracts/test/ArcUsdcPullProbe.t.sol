@@ -37,6 +37,14 @@ contract MockArcUsdc {
     }
 }
 
+contract DecimalsOnlyToken {
+    uint8 public immutable decimals;
+
+    constructor(uint8 value) {
+        decimals = value;
+    }
+}
+
 contract ArcUsdcPullProbeTest {
     ArcUsdcPullProbe private probe;
     MockArcUsdc private token;
@@ -54,6 +62,27 @@ contract ArcUsdcPullProbeTest {
         require(token.balanceOf(address(probe)) == 1_000_000, "probe balance mismatch");
         require(token.balanceOf(address(this)) == 0, "sender balance mismatch");
         require(token.allowance(address(this), address(probe)) == 0, "allowance not consumed");
+    }
+
+    function testRejectAdjacentDecimalsBeforeBalanceRead() public {
+        assertWrongDecimals(5);
+        assertWrongDecimals(7);
+
+        require(token.approve(address(probe), 100), "approve failed");
+        probe.pull(address(token), 100);
+
+        require(token.balanceOf(address(probe)) == 100, "probe balance mismatch");
+        require(token.balanceOf(address(this)) == 999_900, "sender balance mismatch");
+        require(token.allowance(address(this), address(probe)) == 0, "allowance not consumed");
+    }
+
+    function assertWrongDecimals(uint8 actual) private {
+        DecimalsOnlyToken fixture = new DecimalsOnlyToken(actual);
+        bytes memory callData = abi.encodeCall(ArcUsdcPullProbe.pull, (address(fixture), 100));
+        (bool ok, bytes memory data) = address(probe).call(callData);
+        require(!ok, "unexpected pull success");
+        bytes memory expected = abi.encodeWithSelector(ArcUsdcPullProbe.WrongDecimals.selector, actual);
+        require(keccak256(data) == keccak256(expected), "WrongDecimals payload mismatch");
     }
 
     function testPullRejectsWithoutAllowance() public {
