@@ -17,6 +17,14 @@ function bytes(value, length, name) {
   return result;
 }
 
+function boundedU32(value, name) {
+  const parsed = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 0xffff_ffff) {
+    throw new RangeError(`${name} must be an unsigned 32-bit integer`);
+  }
+  return parsed;
+}
+
 function boundedU64(value, name) {
   const parsed = BigInt(value);
   if (parsed < 0n || parsed > 0xffff_ffff_ffff_ffffn) {
@@ -135,7 +143,7 @@ export function canonicalFastSwapIntentBytes(intent) {
   encoder.fixed(textEncoder.encode('PFFASTSWAPINTENT'));
   encoder.string(domain.chain.chain_id, 'chain_id');
   encoder.fixed(bytes(domain.chain.genesis_hash, 48, 'genesis_hash'));
-  encoder.u32(Number(domain.chain.protocol_version));
+  encoder.u32(boundedU32(domain.chain.protocol_version, 'protocol_version'));
   encoder.u32(Number(domain.fastswap_schema_version));
   encoder.u64(domain.committee_epoch, 'committee_epoch');
   encoder.fixed(bytes(domain.committee_root, 48, 'committee_root'));
