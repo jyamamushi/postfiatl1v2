@@ -6,7 +6,7 @@ import { navDiscountPremiumBps, parseNavcoinSecondaryMarketData } from './navcoi
 const market = {
   routeId: 'pftl-a666-ethereum-wA666-usdc-v1',
   ethereumChainId: 1,
-  wrappedToken: '0xee4c92edb03efdd9b519339edc19ad70c69a9be5',
+  wrappedToken: `0x${'11'.repeat(20)}`,
 };
 
 function payload(overrides = {}) {
@@ -16,7 +16,7 @@ function payload(overrides = {}) {
     route_id: market.routeId,
     ethereum_chain_id: 1,
     base_token: market.wrappedToken,
-    quote_token: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+    quote_token: `0x${'22'.repeat(20)}`,
     pool_id: `0x${'12'.repeat(32)}`,
     spot_usdc_atoms_per_wa666: '768164',
     liquidity: '512125',
@@ -31,6 +31,21 @@ test('secondary market data binds the live Ethereum pool to the governed NAV rou
   assert.equal(parsed.spotUsdcAtoms, '768164');
   assert.equal(parsed.ethereumBlockNumber, '25718670');
   assert.equal(navDiscountPremiumBps(parsed.spotUsdcAtoms, '902480'), -1488n);
+});
+
+test('secondary market quantities require exact positive integer scalars', () => {
+  for (const [field, output] of [
+    ['spot_usdc_atoms_per_wa666', 'spotUsdcAtoms'],
+    ['liquidity', 'liquidity'],
+    ['ethereum_block_number', 'ethereumBlockNumber'],
+  ]) {
+    const parse = (value) => parseNavcoinSecondaryMarketData(payload({ [field]: value }), market);
+    for (const value of [[7], Number.MAX_SAFE_INTEGER + 1, 0, '0', -1, '07', '1e3', 1.5, '1.5', true, false]) {
+      assert.throws(() => parse(value), /unavailable/, `${field}=${JSON.stringify(value)}`);
+    }
+    assert.equal(parse('9007199254740993')[output], '9007199254740993');
+    assert.equal(parse(42)[output], '42');
+  }
 });
 
 test('secondary market data fails closed on route or token substitution', () => {
