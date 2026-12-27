@@ -3,9 +3,9 @@ const EVM_RE = /^0x[0-9a-f]{40}$/;
 const HASH32_RE = /^0x[0-9a-f]{64}$/;
 
 function positiveIntegerString(value, field) {
-  const text = String(value || '');
-  if (!/^[1-9][0-9]*$/.test(text)) throw new Error(`${field} is unavailable`);
-  return text;
+  if (typeof value === 'string' && /^[1-9][0-9]*$/.test(value)) return value;
+  if (Number.isSafeInteger(value) && value > 0) return String(value);
+  throw new Error(`${field} is unavailable`);
 }
 
 export function parseNavcoinSecondaryMarketData(payload, market) {
