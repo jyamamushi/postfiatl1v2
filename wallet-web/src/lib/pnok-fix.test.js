@@ -58,6 +58,25 @@ test('verifies the exact active pNOK demo FIX and quote', () => {
   assert.equal(verified.quote.quote_atoms, 210);
 });
 
+test('compares pNOK FIX quote heights as exact unsigned 64-bit integers', () => {
+  function verify(expires, current) {
+    const { readiness, list, quote } = fixture();
+    list.result.fixes[0].state.packet.expires_at_height = expires;
+    quote.result.current_height = current;
+    return verifyPnokFixQuote(readiness, list, quote);
+  }
+
+  verify('9007199254740993', '9007199254740992');
+  verify(1, 0);
+  verify('18446744073709551615', 1);
+  assert.throws(() => verify('9007199254740992', '9007199254740992'), /recomputation/);
+  assert.throws(() => verify(1, 2), /recomputation/);
+  for (const invalid of [null, -1, '', ' ', false, true, 0.5, '0x1', '1e2', 2 ** 53, '18446744073709551616']) {
+    assert.throws(() => verify('18446744073709551615', invalid), /recomputation/);
+    assert.throws(() => verify(invalid, 0), /recomputation/);
+  }
+});
+
 test('fails closed when the backend quote differs by one atom', () => {
   const { readiness, list, quote } = fixture();
   quote.result.quote_atoms = 209;
