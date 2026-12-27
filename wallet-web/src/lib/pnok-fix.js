@@ -101,6 +101,15 @@ function unwrap(response, label) {
   return response.result;
 }
 
+function parseHeight(value) {
+  if (Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+  const digits = value.replace(/^0+/, '') || '0';
+  if (digits.length > 20) return null;
+  const height = BigInt(digits);
+  return height <= 0xffff_ffff_ffff_ffffn ? height : null;
+}
+
 export function verifyPnokFixQuote(readiness, listResponse, quoteResponse) {
   if (readiness?.schema !== READINESS_SCHEMA
     || readiness.execution_privacy !== 'private on PFTL'
@@ -134,6 +143,8 @@ export function verifyPnokFixQuote(readiness, listResponse, quoteResponse) {
   const row = matching[0];
   const packet = row.state.packet;
   const quote = unwrap(quoteResponse, 'FX FIX quote');
+  const expires = parseHeight(packet.expires_at_height);
+  const current = parseHeight(quote.current_height);
   const exact = quote.fix_packet_hash === packet.packet_hash
     && quote.base_asset?.asset_id === readiness.base_asset_id
     && quote.quote_asset?.asset_id === readiness.quote_asset_id
@@ -143,7 +154,7 @@ export function verifyPnokFixQuote(readiness, listResponse, quoteResponse) {
     && Number(quote.fee_atoms) === 0
     && Number(quote.price_impact_bps) === 0
     && quote.source_label === 'pnok_demo_fix'
-    && Number(packet.expires_at_height) > Number(quote.current_height);
+    && expires !== null && current !== null && expires > current;
   if (!exact) throw new Error('wallet recomputation does not match the finalized demo FIX quote');
   return { row, packet, quote };
 }
