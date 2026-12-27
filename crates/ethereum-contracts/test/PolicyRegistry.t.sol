@@ -4,6 +4,12 @@ pragma solidity ^0.8.24;
 import {MarketOpsEnvelope} from "../src/MarketOpsEnvelope.sol";
 import {PolicyRegistry} from "../src/PolicyRegistry.sol";
 
+contract PolicyRegistrySuccessor {
+    function deactivate(PolicyRegistry registry, bytes32 policy_id, uint64 epoch) external {
+        registry.deactivatePolicy(policy_id, epoch);
+    }
+}
+
 contract PolicyRegistryTest {
     PolicyRegistry private registry;
 
@@ -45,6 +51,40 @@ contract PolicyRegistryTest {
 
         envelope.parameter_hash = OTHER_PARAMETER_HASH;
         _assertTrue(!registry.isEnvelopeAccepted(envelope), "wrong parameter rejected");
+    }
+
+    function testOwnershipHandoffPreservesPolicy() public {
+        bytes32 policy_id = _registerPolicy(10, 0);
+        bytes32 original_policy = keccak256(abi.encode(registry.getPolicy(policy_id)));
+        PolicyRegistrySuccessor successor = new PolicyRegistrySuccessor();
+
+        try registry.transferOwnership(address(0)) {
+            revert("zero owner accepted");
+        } catch (bytes memory reason) {
+            _assertEq(
+                keccak256(reason), keccak256(abi.encodeWithSelector(PolicyRegistry.ZeroOwner.selector)), "ZeroOwner"
+            );
+        }
+        _assertTrue(registry.owner() == address(this), "zero transfer changed owner");
+
+        registry.transferOwnership(address(successor));
+        _assertTrue(registry.owner() == address(successor), "successor not owner");
+        try registry.deactivatePolicy(policy_id, 20) {
+            revert("former owner deactivated policy");
+        } catch (bytes memory reason) {
+            _assertEq(
+                keccak256(reason), keccak256(abi.encodeWithSelector(PolicyRegistry.NotOwner.selector)), "NotOwner"
+            );
+        }
+        _assertEq(keccak256(abi.encode(registry.getPolicy(policy_id))), original_policy, "policy changed");
+        _assertTrue(registry.isPolicyActive(policy_id, 20), "policy no longer active");
+        _assertEq(registry.eligibleVenueCount(), 1, "eligible venue count");
+        _assertEq(registry.eligibleVenueIdAt(0), VENUE_ID, "eligible venue changed");
+        _assertTrue(registry.is_eligible_venue(VENUE_ID), "venue no longer eligible");
+
+        successor.deactivate(registry, policy_id, 20);
+        _assertTrue(registry.isPolicyActive(policy_id, 19), "inactive before deactivation");
+        _assertTrue(!registry.isPolicyActive(policy_id, 20), "active at deactivation");
     }
 
     function testDeactivationStopsFutureAcceptance() public {
