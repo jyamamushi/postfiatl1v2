@@ -178,6 +178,29 @@ test('governed NAVCoin registry rejects malformed and duplicate identities', () 
   }), /route id/);
 });
 
+test('live route precisions accept only integers or decimal digit strings from 0 to 18', () => {
+  const market = (fields) => navcoinMarketsFromRoutes({
+    schema: 'postfiat-pftl-uniswap-routes-status-v2', route_count: 1,
+    routes: [{ ...route, ...fields }],
+  })[0];
+  for (const [field, error] of [
+    ['native_nav_asset_precision', /NAVCoin precision is outside the supported range/],
+    ['settlement_asset_precision', /settlement precision is outside the supported range/],
+  ]) {
+    for (const value of [false, true, [], [6], '', ' ', ' 6', '0x10', '1e1', '6.0', 1.5, -1, 19, '19']) {
+      assert.throws(() => market({ [field]: value }), error, `${field}=${JSON.stringify(value)}`);
+    }
+  }
+  for (let precision = 0; precision <= 18; precision++) {
+    const result = market({
+      native_nav_asset_precision: precision,
+      settlement_asset_precision: String(18 - precision),
+    });
+    assert.equal(result.decimals, precision);
+    assert.equal(result.settlementDecimals, 18 - precision);
+  }
+});
+
 test('live v1 route identity is hydrated from verified asset_info responses', async () => {
   const v1Route = { ...route };
   delete v1Route.native_nav_asset_code;
