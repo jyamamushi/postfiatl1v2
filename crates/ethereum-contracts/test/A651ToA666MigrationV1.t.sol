@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8.24;
 
-import {
-    A651ToA666MigrationV1,
-    IA651SupplyController,
-    IERC20MigrationToken
-} from "../src/A651ToA666MigrationV1.sol";
+import {A651ToA666MigrationV1, IA651SupplyController, IERC20MigrationToken} from "../src/A651ToA666MigrationV1.sol";
 
 interface VmMigration {
     function prank(address sender) external;
@@ -16,9 +12,14 @@ interface VmMigration {
 contract MigrationTokenMock is IERC20MigrationToken {
     uint8 public immutable override decimals;
     mapping(address => uint256) public override balanceOf;
+    bool private transferResult = true;
 
     constructor(uint8 decimals_) {
         decimals = decimals_;
+    }
+
+    function setTransferResult(bool result) external {
+        transferResult = result;
     }
 
     function mint(address recipient, uint256 amount) external {
@@ -32,91 +33,113 @@ contract MigrationTokenMock is IERC20MigrationToken {
     function transfer(address recipient, uint256 amount) external override returns (bool) {
         balanceOf[msg.sender] -= amount;
         balanceOf[recipient] += amount;
-        return true;
+        return transferResult;
     }
 }
 
-contract A651SupplyControllerMock is IA651SupplyController {
-    MigrationTokenMock public immutable token;
-    address public authorizedMigration;
+    contract A651SupplyControllerMock is IA651SupplyController {
+        MigrationTokenMock public immutable token;
+        address public authorizedMigration;
 
-    constructor(MigrationTokenMock token_) {
-        token = token_;
+        constructor(MigrationTokenMock token_) {
+            token = token_;
+        }
+
+        function authorize(address migration) external {
+            authorizedMigration = migration;
+        }
+
+        function primaryBurn(address assertedToken, address holder, uint256 amount) external override {
+            require(msg.sender == authorizedMigration, "unauthorized migration");
+            require(assertedToken == address(token), "wrong token");
+            token.burn(holder, amount);
+        }
     }
 
-    function authorize(address migration) external {
-        authorizedMigration = migration;
+    contract A651ToA666MigrationV1Test {
+        VmMigration private constant vm = VmMigration(address(uint160(uint256(keccak256("hevm cheat code")))));
+
+        uint256 private constant OPENING_A666_ATOMS = 31_386_197_455;
+        uint256 private constant SNAPSHOT_A651_ATOMS = 4_000e18;
+
+        MigrationTokenMock private a651;
+        MigrationTokenMock private a666;
+        A651SupplyControllerMock private controller;
+        A651ToA666MigrationV1 private migration;
+        address private holder = address(0xB0B);
+
+        function setUp() external {
+            a651 = new MigrationTokenMock(18);
+            a666 = new MigrationTokenMock(6);
+            controller = new A651SupplyControllerMock(a651);
+            migration = new A651ToA666MigrationV1(
+                controller, address(a651), a666, OPENING_A666_ATOMS, SNAPSHOT_A651_ATOMS
+            );
+            controller.authorize(address(migration));
+            a666.mint(address(migration), OPENING_A666_ATOMS);
+        }
+
+        function testMigrationBurnsLegacyBeforeReleasingFixedRatioSuccessor() external {
+            uint256 oldAmount = 3_744_055735262587944431;
+            a651.mint(holder, oldAmount);
+            uint256 expected = 29_377_918_147;
+
+            vm.prank(holder);
+            uint256 released = migration.migrate(oldAmount, holder);
+
+            require(released == expected, "wrong released amount");
+            require(a651.balanceOf(holder) == 0, "legacy balance not burned");
+            require(a666.balanceOf(holder) == expected, "wrong successor balance");
+            require(migration.totalA651Burned() == oldAmount, "wrong burn total");
+            require(migration.totalA666Released() == expected, "wrong release total");
+        }
+
+        function testMigrationFailsAtomicallyWhenSuccessorReserveIsInsufficient() external {
+            uint256 oldAmount = 4_000e18;
+            a651.mint(holder, oldAmount);
+            vm.prank(address(migration));
+            a666.transfer(address(0xDEAD), 1);
+
+            vm.prank(holder);
+            vm.expectRevert();
+            migration.migrate(oldAmount, holder);
+
+            require(a651.balanceOf(holder) == oldAmount, "burn was not reverted");
+            require(a666.balanceOf(holder) == 0, "successor moved on failure");
+        }
+
+        function testFalsePayoutRollsBackBurnAndAllowsRetry() external {
+            address recipient = address(0xCAFE);
+            a651.mint(holder, SNAPSHOT_A651_ATOMS);
+            a666.setTransferResult(false);
+
+            vm.prank(holder);
+            vm.expectRevert(A651ToA666MigrationV1.TransferFailed.selector);
+            migration.migrate(SNAPSHOT_A651_ATOMS, recipient);
+
+            require(a651.balanceOf(holder) == SNAPSHOT_A651_ATOMS, "burn not reverted");
+            require(a666.balanceOf(address(migration)) == OPENING_A666_ATOMS, "reserve changed");
+            require(a666.balanceOf(recipient) == 0, "recipient credited on failure");
+            require(migration.totalA651Burned() == 0, "failed burn counted");
+            require(migration.totalA666Released() == 0, "failed payout counted");
+
+            a666.setTransferResult(true);
+            vm.prank(holder);
+            uint256 released = migration.migrate(SNAPSHOT_A651_ATOMS, recipient);
+
+            require(released == OPENING_A666_ATOMS, "wrong retry payout");
+            require(a666.balanceOf(recipient) == OPENING_A666_ATOMS, "wrong recipient balance");
+            require(a666.balanceOf(address(migration)) == 0, "reserve not exhausted");
+            require(a651.balanceOf(holder) == 0, "legacy balance not burned");
+            require(migration.totalA651Burned() == SNAPSHOT_A651_ATOMS, "wrong burn total");
+            require(migration.totalA666Released() == OPENING_A666_ATOMS, "wrong release total");
+        }
+
+        function testDustCannotBeBurnedForZeroSuccessor() external {
+            a651.mint(holder, 1);
+            vm.prank(holder);
+            vm.expectRevert(A651ToA666MigrationV1.ZeroMigrationOutput.selector);
+            migration.migrate(1, holder);
+            require(a651.balanceOf(holder) == 1, "dust was burned");
+        }
     }
-
-    function primaryBurn(address assertedToken, address holder, uint256 amount) external override {
-        require(msg.sender == authorizedMigration, "unauthorized migration");
-        require(assertedToken == address(token), "wrong token");
-        token.burn(holder, amount);
-    }
-}
-
-contract A651ToA666MigrationV1Test {
-    VmMigration private constant vm =
-        VmMigration(address(uint160(uint256(keccak256("hevm cheat code")))));
-
-    uint256 private constant OPENING_A666_ATOMS = 31_386_197_455;
-    uint256 private constant SNAPSHOT_A651_ATOMS = 4_000e18;
-
-    MigrationTokenMock private a651;
-    MigrationTokenMock private a666;
-    A651SupplyControllerMock private controller;
-    A651ToA666MigrationV1 private migration;
-    address private holder = address(0xB0B);
-
-    function setUp() external {
-        a651 = new MigrationTokenMock(18);
-        a666 = new MigrationTokenMock(6);
-        controller = new A651SupplyControllerMock(a651);
-        migration = new A651ToA666MigrationV1(
-            controller,
-            address(a651),
-            a666,
-            OPENING_A666_ATOMS,
-            SNAPSHOT_A651_ATOMS
-        );
-        controller.authorize(address(migration));
-        a666.mint(address(migration), OPENING_A666_ATOMS);
-    }
-
-    function testMigrationBurnsLegacyBeforeReleasingFixedRatioSuccessor() external {
-        uint256 oldAmount = 3_744_055735262587944431;
-        a651.mint(holder, oldAmount);
-        uint256 expected = 29_377_918_147;
-
-        vm.prank(holder);
-        uint256 released = migration.migrate(oldAmount, holder);
-
-        require(released == expected, "wrong released amount");
-        require(a651.balanceOf(holder) == 0, "legacy balance not burned");
-        require(a666.balanceOf(holder) == expected, "wrong successor balance");
-        require(migration.totalA651Burned() == oldAmount, "wrong burn total");
-        require(migration.totalA666Released() == expected, "wrong release total");
-    }
-
-    function testMigrationFailsAtomicallyWhenSuccessorReserveIsInsufficient() external {
-        uint256 oldAmount = 4_000e18;
-        a651.mint(holder, oldAmount);
-        vm.prank(address(migration));
-        a666.transfer(address(0xDEAD), 1);
-
-        vm.prank(holder);
-        vm.expectRevert();
-        migration.migrate(oldAmount, holder);
-
-        require(a651.balanceOf(holder) == oldAmount, "burn was not reverted");
-        require(a666.balanceOf(holder) == 0, "successor moved on failure");
-    }
-
-    function testDustCannotBeBurnedForZeroSuccessor() external {
-        a651.mint(holder, 1);
-        vm.prank(holder);
-        vm.expectRevert(A651ToA666MigrationV1.ZeroMigrationOutput.selector);
-        migration.migrate(1, holder);
-        require(a651.balanceOf(holder) == 1, "dust was burned");
-    }
-}
