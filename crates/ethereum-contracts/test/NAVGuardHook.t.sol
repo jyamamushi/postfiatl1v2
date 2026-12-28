@@ -5,6 +5,7 @@ import {NAVGuardHook} from "../src/NAVGuardHook.sol";
 
 interface HookVm {
     function warp(uint256 timestamp) external;
+    function expectRevert(bytes calldata revertData) external;
 }
 
 contract NAVGuardHookTest {
@@ -98,6 +99,35 @@ contract NAVGuardHookTest {
         observation = hook.latestDepthObservation(POOL_ID);
         _assertTrue(!observation.added, "removed");
         _assertEqUint64(observation.sequence, 2, "remove sequence");
+    }
+
+    function testZeroDepthDeltaCannotAdvanceCheckpoint() public {
+        NAVGuardHook.DepthObservationInput memory input = NAVGuardHook.DepthObservationInput({
+            pool_id: POOL_ID, liquidity_delta: 100, liquidity_after: 100, depth_usd_e8: 500e8
+        });
+        manager.afterAddLiquidity(input);
+        NAVGuardHook.PoolState memory initial = hook.poolState(POOL_ID);
+
+        input.liquidity_delta = 0;
+        bytes memory reason =
+            abi.encodeWithSelector(NAVGuardHook.InvalidObservation.selector, bytes32("liquidity_delta"));
+        vm.expectRevert(reason);
+        manager.afterAddLiquidity(input);
+        vm.expectRevert(reason);
+        manager.afterRemoveLiquidity(input);
+
+        NAVGuardHook.PoolState memory state = hook.poolState(POOL_ID);
+        _assertEqUint(state.depth_count, initial.depth_count, "depth count");
+        _assertEqBytes32(state.depth_root, initial.depth_root, "depth root");
+        _assertEqUint(state.checkpoint_count, initial.checkpoint_count, "checkpoint count");
+
+        input.liquidity_delta = 1;
+        input.liquidity_after = 99;
+        manager.afterRemoveLiquidity(input);
+        NAVGuardHook.DepthObservation memory removal = hook.latestDepthObservation(POOL_ID);
+        _assertTrue(!removal.added, "removed");
+        _assertEqUint64(removal.sequence, 2, "remove sequence");
+        _assertEqUint(hook.poolState(POOL_ID).checkpoint_count, initial.checkpoint_count + 1, "new checkpoint");
     }
 
     function testStaleStateRejectionWorks() public {
