@@ -5,6 +5,7 @@ import {IERC20BridgeTokenV2, IPFTLFinalityVerifierV1} from "../src/ERC20BridgeVa
 import {WETHBridgeVaultL1} from "../src/WETHBridgeVaultL1.sol";
 
 interface WETHVaultVm {
+    function expectRevert(bytes calldata revertData) external;
     function load(address target, bytes32 slot) external view returns (bytes32);
 }
 
@@ -103,6 +104,23 @@ contract WETHBridgeVaultL1Test {
         require(uint256(VM.load(address(vault), bytes32(0))) == ONE_ETH_ATOMS, "slot-0 atoms");
         require(address(uint160(uint256(packed))) == address(this), "packed depositor");
         require(uint256(packed) >> 160 == ONE_ETH_ATOMS, "packed amount atoms");
+    }
+
+    function testRecipientByteBoundaryPreservesBacking() public {
+        token.mint(address(this), ONE_ETH_WEI);
+        token.approve(address(vault), ONE_ETH_WEI);
+        bytes32 nonce = keccak256("recipient-boundary");
+        bytes32 binding = keccak256("ethereum-mainnet-weth-v1-route-binding");
+
+        VM.expectRevert(abi.encodeWithSelector(WETHBridgeVaultL1.RecipientTextTooLong.selector, 257));
+        vault.depositV2(ONE_ETH_ATOMS, string(new bytes(257)), nonce, binding);
+        require(token.balanceOf(address(vault)) == 0, "rejected deposit moved WETH");
+        require(vault.totalObligations() == 0, "rejected deposit created obligations");
+
+        bytes32 depositId = vault.depositV2(ONE_ETH_ATOMS, string(new bytes(256)), nonce, binding);
+        require(vault.depositSeen(depositId), "deposit missing");
+        require(vault.totalObligations() == ONE_ETH_ATOMS, "pfETH obligation");
+        require(token.balanceOf(address(vault)) == ONE_ETH_WEI, "vault WETH backing");
     }
 
     function testOneEthWithdrawalTransfersOneEthWeth() public {
