@@ -75,6 +75,32 @@ contract PFTLBridgeAdapterTest {
         );
     }
 
+    function testRevokedOwnerCannotSubmitUntilReapproved() public {
+        vm.warp(1_000);
+        MarketOpsEnvelope memory envelope = _envelope(1, 1_100, 1_600, 950);
+
+        adapter.setProposerApproval(address(this), false);
+        try adapter.submitEnvelope(envelope, ENVELOPE_HASH) returns (bytes32) {
+            revert("revoked owner posted");
+        } catch (bytes memory reason) {
+            bytes memory expected =
+                abi.encodeWithSelector(PFTLBridgeAdapter.NotApprovedProposer.selector, address(this));
+            _assertEq(keccak256(reason), keccak256(expected), "wrong proposer error");
+        }
+        _assertEq(adapter.latest_epoch_by_asset(ASSET_ID), 0, "epoch advanced");
+        bytes32 key = adapter.assetEpochKey(ASSET_ID, 1);
+        _assertEq(adapter.envelope_hash_commitment_by_asset_epoch(key), bytes32(0), "commitment stored");
+
+        adapter.setProposerApproval(address(this), true);
+        bytes32 pending_id = adapter.submitEnvelope(envelope, ENVELOPE_HASH);
+        _assertEq(
+            uint256(adapter.getEnvelopeStatus(pending_id)),
+            uint256(PFTLBridgeAdapter.EnvelopeStatus.Pending),
+            "pending status"
+        );
+        _assertEq(adapter.latest_epoch_by_asset(ASSET_ID), 1, "latest epoch");
+    }
+
     function testStaleDataWindowRejected() public {
         vm.warp(1_000);
         MarketOpsEnvelope memory envelope = _envelope(1, 1_100, 1_600, 900);
