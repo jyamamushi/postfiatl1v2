@@ -110,6 +110,11 @@ export async function createNavcoinExportJob({
   deadlineSeconds,
   proxyAuthToken,
 } = {}) {
+  const deadline = typeof deadlineSeconds === 'string' && /^\d+$/.test(deadlineSeconds)
+    ? Number(deadlineSeconds) : deadlineSeconds;
+  if (!Number.isSafeInteger(deadline) || deadline <= 0) {
+    throw new Error('NAVCoin export deadline must be a positive safe integer');
+  }
   const body = {
     route_id: routeId,
     route_config_digest: routeConfigDigest,
@@ -117,7 +122,7 @@ export async function createNavcoinExportJob({
     packet_digest: packetDigest,
     ethereum_recipient: ethereumRecipient,
     amount_atoms: String(amountAtoms || ''),
-    deadline_seconds: Number(deadlineSeconds),
+    deadline_seconds: deadline,
   };
   assertNoCustodyMaterial(body, 'NAVCoin export relay request');
   const created = await relayJsonWithRetry(`${routePath(routeId)}/export-jobs`, {
