@@ -18,6 +18,19 @@ test('return activity discovery is recipient-scoped and authenticated', async ()
   } finally { globalThis.fetch = previousFetch; }
 });
 
+test('return burns reject rounded numbers but preserve exact atom amounts', () => {
+  const encode = amountAtoms => buildNavcoinReturnBurnCalldata({
+    amountAtoms, pftlRecipient: `pf${'66'.repeat(20)}`,
+    nativeNavAssetId: '77'.repeat(48), returnNonce: '88'.repeat(32),
+  });
+  const atoms = '9007199254740993';
+  assert.throws(() => encode(Number(atoms)), /safe integer/);
+  const exact = encode(atoms);
+  assert.equal(exact.slice(10, 74), '20000000000001'.padStart(64, '0'));
+  assert.equal(encode(9007199254740993n), exact);
+  assert.equal(encode(Number.MAX_SAFE_INTEGER), encode('9007199254740991'));
+});
+
 test('return burn calldata exactly matches the deployed Solidity ABI', () => {
   const calldata = buildNavcoinReturnBurnCalldata({
     amountAtoms: '5000000',
