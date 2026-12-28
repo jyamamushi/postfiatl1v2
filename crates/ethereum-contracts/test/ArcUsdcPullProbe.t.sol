@@ -8,6 +8,7 @@ contract MockArcUsdc {
     string public constant symbol = "USDC";
     uint8 public constant decimals = 6;
 
+    bool private returnFalse;
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
 
@@ -25,6 +26,10 @@ contract MockArcUsdc {
         return true;
     }
 
+    function setReturnFalse(bool enabled) external {
+        returnFalse = enabled;
+    }
+
     function transferFrom(address from, address to, uint256 amount) external returns (bool) {
         uint256 available = allowance[from][msg.sender];
         require(available >= amount, "allowance");
@@ -33,7 +38,7 @@ contract MockArcUsdc {
         balanceOf[from] -= amount;
         balanceOf[to] += amount;
         emit Transfer(from, to, amount);
-        return true;
+        return !returnFalse;
     }
 }
 
@@ -54,6 +59,29 @@ contract ArcUsdcPullProbeTest {
         require(token.balanceOf(address(probe)) == 1_000_000, "probe balance mismatch");
         require(token.balanceOf(address(this)) == 0, "sender balance mismatch");
         require(token.allowance(address(this), address(probe)) == 0, "allowance not consumed");
+    }
+
+    function testFalseReturnRollsBackFullCredit() public {
+        uint256 amount = 1_000_000;
+        require(token.approve(address(probe), amount), "approve failed");
+        token.setReturnFalse(true);
+
+        (bool ok, bytes memory reason) =
+            address(probe).call(abi.encodeCall(ArcUsdcPullProbe.pull, (address(token), amount)));
+        require(!ok, "false return accepted");
+        require(
+            keccak256(reason) == keccak256(abi.encodeWithSelector(ArcUsdcPullProbe.TransferFromFailed.selector)),
+            "wrong revert data"
+        );
+        require(token.balanceOf(address(this)) == amount, "sender debit persisted");
+        require(token.balanceOf(address(probe)) == 0, "probe credit persisted");
+        require(token.allowance(address(this), address(probe)) == amount, "allowance spent on failure");
+
+        token.setReturnFalse(false);
+        probe.pull(address(token), amount);
+        require(token.balanceOf(address(this)) == 0, "retry sender balance mismatch");
+        require(token.balanceOf(address(probe)) == amount, "retry probe balance mismatch");
+        require(token.allowance(address(this), address(probe)) == 0, "retry allowance not consumed");
     }
 
     function testPullRejectsWithoutAllowance() public {
