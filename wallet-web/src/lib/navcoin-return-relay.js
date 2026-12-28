@@ -15,6 +15,9 @@ function dynamicBytes(bytes) {
 }
 
 export function buildNavcoinReturnBurnCalldata({ amountAtoms, pftlRecipient, nativeNavAssetId, returnNonce }) {
+  if (typeof amountAtoms === 'number' && !Number.isSafeInteger(amountAtoms)) {
+    throw new Error('NAVCoin return burn amount must be a safe integer when supplied as a number');
+  }
   const amount = BigInt(String(amountAtoms || '0'));
   const recipient = String(pftlRecipient || '').trim().toLowerCase();
   const asset = String(nativeNavAssetId || '').trim().toLowerCase().replace(/^0x/, '');
