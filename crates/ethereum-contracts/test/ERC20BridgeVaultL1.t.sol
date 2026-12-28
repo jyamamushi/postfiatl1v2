@@ -116,6 +116,37 @@ contract ERC20BridgeVaultL1Test {
         require(vault.totalObligations() == 1_000_000, "obligations delta mismatch");
     }
 
+    function testPausedDepositPreservesAllowanceAndRetries() public {
+        uint256 amount = 700_000;
+        string memory recipient = "pf1lanecrecipient";
+        bytes32 nonce = bytes32(uint256(0x1234));
+        bytes32 routeBinding = keccak256("ethereum-sepolia-usdc-v1-route-binding");
+        token.mint(address(this), amount);
+        token.approve(address(vault), amount);
+
+        vault.setPaused(true);
+        try vault.depositV2(amount, recipient, nonce, routeBinding) {
+            revert("paused deposit accepted");
+        } catch (bytes memory reason) {
+            require(
+                keccak256(reason) == keccak256(abi.encodeWithSelector(ERC20BridgeVaultL1.VaultPaused.selector)),
+                "wrong pause error"
+            );
+        }
+        require(token.allowance(address(this), address(vault)) == amount, "pause spent allowance");
+        require(token.balanceOf(address(this)) == amount, "pause debited depositor");
+        require(token.balanceOf(address(vault)) == 0, "pause credited vault");
+        require(vault.totalObligations() == 0, "pause increased obligations");
+
+        vault.setPaused(false);
+        bytes32 depositId = vault.depositV2(amount, recipient, nonce, routeBinding);
+        require(vault.depositSeen(depositId), "retry not recorded");
+        require(vault.totalObligations() == amount, "retry obligations mismatch");
+        require(token.balanceOf(address(this)) == 0, "retry depositor balance mismatch");
+        require(token.balanceOf(address(vault)) == amount, "retry vault balance mismatch");
+        require(token.allowance(address(this), address(vault)) == 0, "retry left allowance");
+    }
+
     function testDepositStorageMatchesFrozenGuestDecode() public {
         uint256 amount = 25_000_000;
         string memory recipient = "pf1mainnetcampaignrecipient";
