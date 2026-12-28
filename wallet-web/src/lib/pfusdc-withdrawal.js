@@ -47,6 +47,11 @@ export function preparePfusdcWithdrawal({ status, route, owner, ethereumRecipien
   };
 }
 
+function burnHeight(value) {
+  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
+  return Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : 0n;
+}
+
 export function recoverablePfusdcWithdrawal({ status, route, owner, jobs = [] }) {
   const normalizedOwner = String(owner || '').toLowerCase();
   if (!PFTL_RE.test(normalizedOwner) || !Array.isArray(jobs)) return null;
@@ -60,9 +65,11 @@ export function recoverablePfusdcWithdrawal({ status, route, owner, jobs = [] })
     && EVM_RE.test(String(row?.withdrawal_recipient || '').toLowerCase())
     && /^[1-9]\d*$/.test(String(row?.amount_atoms || ''))
     && !knownBurns.has(String(row.burn_tx_id).toLowerCase())
-  )).sort((left, right) => Number(right.created_at_height || 0) - Number(left.created_at_height || 0));
+  ));
   if (candidates.length === 0) return null;
-  const row = candidates[0];
+  const row = candidates.reduce((best, next) => (
+    burnHeight(next.created_at_height) > burnHeight(best.created_at_height) ? next : best
+  ));
   return Object.freeze({
     burn_tx_id: String(row.burn_tx_id).toLowerCase(),
     owner: normalizedOwner,
