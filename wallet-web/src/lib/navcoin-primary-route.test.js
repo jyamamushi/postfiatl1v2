@@ -190,6 +190,38 @@ test('resident market readiness binds registered route, live NAV, and balances',
   assert.match(substitutedRoute.blockingReasons.join('\n'), /route id/);
 });
 
+test('resident issuance requires matching positive NAV epochs', () => {
+  const issue = (finalized, pricing) => evaluateNavcoinResidentMarket({
+    market,
+    supplyStatus: residentStatus({ pricing_nav_epoch: pricing }),
+    navStatus: navStatus({ finalized_epoch: finalized }),
+    chainStatus: { block_height: 556 },
+    direction: 'issue',
+    amountAtoms: '1000000',
+    settlementBalanceAtoms: '1000000',
+  });
+
+  const large = '9007199254740993';
+  for (const [finalized, pricing] of [
+    [undefined, undefined],
+    [0, '0'],
+    ['bad', 'bad'],
+    [undefined, '9'],
+    [9, undefined],
+    [9, '8'],
+    [large, '9007199254740992'],
+  ]) {
+    const result = issue(finalized, pricing);
+    const pair = `${finalized}/${pricing}`;
+    assert.equal(result.ok, false, `issuance allowed for ${pair}`);
+    assert.match(result.blockingReasons.join('\n'), /NAV epoch/, pair);
+  }
+  for (const [finalized, pricing] of [[9, '9'], [large, large]]) {
+    const result = issue(finalized, pricing);
+    assert.equal(result.ok, true, result.blockingReasons.join('\n'));
+  }
+});
+
 test('builds the exact resident issue and redeem operation sequence', () => {
   const wallet = `pf${'ab'.repeat(20)}`;
   const route = residentStatus();

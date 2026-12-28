@@ -162,7 +162,8 @@ export function evaluateNavcoinResidentMarket({
   requirePin(errors, 'NAV asset', nav.asset_id, expected.navAssetId);
   requireEqual(errors, nav.valuation_unit, 'USD_1E8', 'NAV valuation unit');
   if (positiveBigInt(nav.nav_per_unit) === null) errors.push('live NAV price is missing');
-  if (positiveBigInt(nav.finalized_epoch) !== positiveBigInt(status.pricing_nav_epoch)) {
+  const finalizedEpoch = positiveBigInt(nav.finalized_epoch);
+  if (finalizedEpoch === null || finalizedEpoch !== positiveBigInt(status.pricing_nav_epoch)) {
     errors.push('live NAV epoch does not match the route policy');
   }
   if (String(nav.finalized_reserve_packet_hash || '') !== String(status.pricing_reserve_packet_hash || '')) {
