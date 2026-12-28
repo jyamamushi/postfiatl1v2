@@ -23,6 +23,33 @@ test('fails before signing when the active route cannot cover the requested amou
   assert.throws(() => preparePfusdcWithdrawal({ status, route, owner: `pf${'77'.repeat(20)}`, ethereumRecipient: `0x${'88'.repeat(20)}`, amountAtoms: 2_000_001 }), /currently available/);
 });
 
+test('recovers the newest unregistered burn by exact height, keeping the first tie', () => {
+  const owner = `pf${'77'.repeat(20)}`;
+  const older = {
+    state: 'pending', owner, bucket_id: status.buckets[0].bucket_id,
+    withdrawal_recipient: `0x${'88'.repeat(20)}`, amount_atoms: 1,
+    burn_tx_id: 'aa'.repeat(48), created_at_height: '9007199254740992',
+  };
+  const newer = { ...older, burn_tx_id: 'bb'.repeat(48), created_at_height: '9007199254740993' };
+  const recover = (redemptions, jobs = []) => recoverablePfusdcWithdrawal({
+    status: { ...status, redemptions }, route, owner, jobs,
+  }).burn_tx_id;
+
+  assert.equal(recover([older, newer]), newer.burn_tx_id, '9007199254740993 must outrank 9007199254740992');
+  assert.equal(recover([newer, older]), newer.burn_tx_id);
+  assert.equal(recover([newer, older], [{ request: { burn_tx_id: newer.burn_tx_id } }]), older.burn_tx_id);
+
+  const seven = { ...newer, created_at_height: 7 };
+  const tie = { ...older, created_at_height: '007' };
+  assert.equal(recover([tie, seven]), tie.burn_tx_id);
+  assert.equal(recover([seven, tie]), seven.burn_tx_id);
+  for (const height of [undefined, '8e2', '9x', [9], -1, 9007199254740992]) {
+    const invalid = { ...older, created_at_height: height };
+    assert.equal(recover([invalid, seven]), seven.burn_tx_id);
+    assert.equal(recover([invalid, { ...seven, created_at_height: 0 }]), invalid.burn_tx_id);
+  }
+});
+
 test('recovers only an unregistered pending burn bound to the current governed bucket', () => {
   const owner = `pf${'77'.repeat(20)}`;
   const currentBurn = '99'.repeat(48);
