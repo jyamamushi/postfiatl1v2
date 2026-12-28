@@ -13,7 +13,9 @@ function legOperationKind(leg) {
 function legSequence(leg) {
   const value = leg?.sequence ?? leg?.operation?.sequence ?? null;
   if (value === null || value === undefined || value === '') return null;
-  const sequence = Number(value);
+  const numeric = typeof value === 'number' || typeof value === 'bigint'
+    || (typeof value === 'string' && /^\d+$/.test(value));
+  const sequence = numeric ? Number(value) : NaN;
   if (!Number.isSafeInteger(sequence) || sequence <= 0) {
     throw new Error('atomic escrow leg sequence is invalid');
   }
