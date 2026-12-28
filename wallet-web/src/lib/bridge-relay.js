@@ -49,12 +49,21 @@ export async function loadBridgeReadiness(routeId = BRIDGE_ROUTE_ID) {
   return bridgeJson(`/api/bridge/readiness?route=${encodeURIComponent(routeId)}`);
 }
 
+function parseChainId(value) {
+  const id = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 export function assertBridgeReadinessMatchesRoute(readiness, route) {
   const profile = route?.profile || {};
+  const relayChainId = parseChainId(readiness?.source_chain_id);
+  const routeChainId = parseChainId(profile.source_chain_id);
   if (
     readiness?.ready !== true
     || readiness.route_id !== profile.route_id
-    || Number(readiness.source_chain_id) !== Number(profile.source_chain_id)
+    || relayChainId === null
+    || routeChainId === null
+    || relayChainId !== routeChainId
     || readiness.source_proof_kind !== 'sp1-ethereum-finality-v1'
     || readiness.route_profile_hash !== route.profileHash
     || readiness.asset_id !== profile.asset_id

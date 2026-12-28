@@ -167,6 +167,23 @@ test('bridge readiness must match every governed route identity', () => {
     prover_healthy: true,
   };
   assert.equal(assertBridgeReadinessMatchesRoute(readiness, route), readiness);
+  const checkChains = (relayId, routeId) => assertBridgeReadinessMatchesRoute(
+    { ...readiness, source_chain_id: relayId },
+    { ...route, profile: { ...profile, source_chain_id: routeId } },
+  );
+  checkChains(1, '1');
+  checkChains('1', 1);
+  checkChains(Number.MAX_SAFE_INTEGER, '9007199254740991');
+  const mismatch = /not ready for the active governed PFTL route/;
+  assert.throws(() => checkChains(1, 2), mismatch);
+  for (const invalid of [
+    true, false, [1], '0x1', '1e0', ' 1', '1.0', 0, '0', -1, 1.5, '1.5',
+    Number.MAX_SAFE_INTEGER + 1, '9007199254740992',
+  ]) {
+    assert.throws(() => checkChains(invalid, 1), mismatch);
+    assert.throws(() => checkChains(1, invalid), mismatch);
+    assert.throws(() => checkChains(invalid, invalid), mismatch);
+  }
   assert.throws(
     () => assertBridgeReadinessMatchesRoute({ ...readiness, route_profile_hash: '88'.repeat(48) }, route),
     /not ready/,
