@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { loadNavcoinExportJobs, relayNavcoinExport } from './navcoin-export-relay.js';
+import { createNavcoinExportJob, loadNavcoinExportJobs, relayNavcoinExport } from './navcoin-export-relay.js';
+
+test('export jobs require a positive safe integer deadline before fetch', async t => {
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    sent.push(JSON.parse(options.body).deadline_seconds);
+    return Response.json({ ok: true });
+  });
+  const create = deadlineSeconds => createNavcoinExportJob({ routeId: 'qnav', deadlineSeconds });
+  for (const value of [[2000000000], true, false, {}, null, '', ' 1 ', '2e9', -1, 0, '0', 1.5,
+    Number.MAX_SAFE_INTEGER + 1, '9007199254740992']) {
+    await assert.rejects(create(value), /deadline/i);
+  }
+  assert.deepEqual(sent, []);
+  await create(2000000000);
+  await create('2000000000');
+  assert.deepEqual(sent, [2000000000, 2000000000]);
+});
 
 test('export activity discovery is recipient-scoped and authenticated', async () => {
   const previousFetch = globalThis.fetch;
