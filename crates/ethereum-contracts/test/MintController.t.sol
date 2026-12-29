@@ -107,6 +107,32 @@ contract MintControllerTest {
         _assertEq(controller.settled_value_usd_e8_by_pending_id(pending_id), 500e8, "settled value");
     }
 
+    function testZeroSettlementProofHashKeepsMintEscrowedUntilValidRetry() public {
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
+        bytes32 escrow_id = controller.requestMint(envelope, 100);
+        _attest(pending_id, escrow_id, bytes32(0), 500e8, 0);
+        MintController.SettlementProof memory proof = _settledProof(500e8);
+        proof.proof_hash = bytes32(0);
+
+        try controller.releaseMint(envelope, escrow_id, proof) {
+            revert("released with zero proof hash");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(MintController.MissingSettlementProof.selector);
+            _assertEq(keccak256(reason), keccak256(expected), "unexpected release error");
+        }
+
+        _assertTrue(!controller.getEscrow(escrow_id).released, "escrow released");
+        _assertTrue(!controller.used_settlement_proof_hash(bytes32(0)), "zero hash consumed");
+        _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), 100, "escrowed");
+        _assertEq(asset.balanceOf(address(controller)), 100, "controller balance");
+        _assertEq(asset.balanceOf(address(this)), 0, "premature beneficiary balance");
+
+        proof = _settledProof(500e8);
+        _attest(pending_id, escrow_id, proof.proof_hash, 500e8, 0);
+        controller.releaseMint(envelope, escrow_id, proof);
+        _assertEq(asset.balanceOf(address(this)), 100, "beneficiary balance after retry");
+    }
+
     function testFabricatedBeneficiarySettlementIsRejectedWithoutVerifierRecord() public {
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
         bytes32 escrow_id = controller.requestMint(envelope, 100);
