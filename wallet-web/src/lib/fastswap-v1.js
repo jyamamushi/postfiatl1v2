@@ -113,13 +113,20 @@ function encodeParty(encoder, party) {
   encoder.u64(party.fee_burn_pft, 'fee_burn_pft');
 }
 
+function committeeNumber(value, name) {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string' && /^[0-9]+$/.test(value)) return Number(value);
+  throw new TypeError(`${name} must be a number or a decimal digit string`);
+}
+
 export function canonicalFastSwapIntentBytes(intent) {
   const domain = intent.domain;
-  const validatorCount = Number(domain.validator_count);
+  const validatorCount = committeeNumber(domain.validator_count, 'validator_count');
   if (!Number.isInteger(validatorCount) || validatorCount < 4 || validatorCount > 64) {
     throw new RangeError('validator_count outside 4..=64');
   }
-  if (Number(domain.quorum) !== Math.floor((2 * validatorCount) / 3) + 1) {
+  const quorum = committeeNumber(domain.quorum, 'quorum');
+  if (quorum !== Math.floor((2 * validatorCount) / 3) + 1) {
     throw new Error('non-canonical committee quorum');
   }
   if (Number(domain.fastswap_schema_version) !== 1) throw new Error('unsupported FastSwap schema');
@@ -140,7 +147,7 @@ export function canonicalFastSwapIntentBytes(intent) {
   encoder.u64(domain.committee_epoch, 'committee_epoch');
   encoder.fixed(bytes(domain.committee_root, 48, 'committee_root'));
   encoder.u16(validatorCount);
-  encoder.u16(Number(domain.quorum));
+  encoder.u16(quorum);
   encoder.fixed(bytes(intent.policy_hash, 48, 'policy_hash'));
   encoder.fixed(bytes(intent.rfq_hash, 48, 'rfq_hash'));
   encoder.fixed(bytes(intent.market_envelope_hash, 48, 'market_envelope_hash'));
