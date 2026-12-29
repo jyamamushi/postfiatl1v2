@@ -116,6 +116,36 @@ contract ERC20BridgeVaultL1Test {
         require(vault.totalObligations() == 1_000_000, "obligations delta mismatch");
     }
 
+    function testUnboundDepositCannotTakeFunds() public {
+        uint256 amount = 1_000_000;
+        bytes32 nonce = bytes32(uint256(0x1234));
+        string memory recipient = "pf1lanecrecipient";
+        token.mint(address(this), amount);
+        token.approve(address(vault), amount);
+
+        try vault.depositV2(amount, recipient, nonce, bytes32(0)) {
+            revert("unbound deposit accepted");
+        } catch (bytes memory reason) {
+            require(
+                keccak256(reason)
+                    == keccak256(abi.encodeWithSelector(ERC20BridgeVaultL1.RouteBindingRequired.selector)),
+                "unexpected unbound deposit error"
+            );
+        }
+        require(token.balanceOf(address(this)) == amount, "depositor funds taken");
+        require(token.balanceOf(address(vault)) == 0, "vault took custody");
+        require(token.allowance(address(this), address(vault)) == amount, "allowance changed");
+        require(vault.totalObligations() == 0, "unbound debt recorded");
+
+        bytes32 routeBinding = keccak256("ethereum-sepolia-usdc-v1-route-binding");
+        bytes32 depositId = vault.depositV2(amount, recipient, nonce, routeBinding);
+        require(vault.depositSeen(depositId), "retry not recorded");
+        require(token.balanceOf(address(this)) == 0, "retry did not debit depositor");
+        require(token.balanceOf(address(vault)) == amount, "retry backing mismatch");
+        require(vault.totalObligations() == amount, "retry debt mismatch");
+        require(token.allowance(address(this), address(vault)) == 0, "retry allowance not consumed");
+    }
+
     function testDepositStorageMatchesFrozenGuestDecode() public {
         uint256 amount = 25_000_000;
         string memory recipient = "pf1mainnetcampaignrecipient";
