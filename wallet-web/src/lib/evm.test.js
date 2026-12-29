@@ -155,6 +155,11 @@ test('Ethereum allowance and fee preflight use MetaMask on canonical USDC', asyn
     },
   };
   try {
+    const limit = 1n << 256n;
+    await assert.rejects(estimateEthereumApproveUsdcFee(vault, limit, owner), /ABI word overflow/);
+    await assert.rejects(estimateEthereumApproveUsdcFee(vault, -1n, owner), /uint256 cannot be negative/);
+    assert.equal(calls.length, 0);
+
     assert.equal(await getEthereumUsdcAllowance(owner, vault), 1000000n);
     const fee = await estimateEthereumApproveUsdcFee(vault, 1000000n, owner);
     assert.equal(fee.maxCostWei, 21000000000000n);
@@ -163,6 +168,12 @@ test('Ethereum allowance and fee preflight use MetaMask on canonical USDC', asyn
     const gasCall = calls.find((call) => call.method === 'eth_estimateGas');
     assert.equal(gasCall.params[0].to, ETH_MAINNET_USDC);
     assert.equal(gasCall.params[0].from, owner);
+
+    calls.length = 0;
+    await estimateEthereumApproveUsdcFee(vault, limit - 1n, owner);
+    const data = calls.find((call) => call.method === 'eth_estimateGas').params[0].data;
+    assert.equal(data.length, 138);
+    assert.equal(data.slice(-64), 'f'.repeat(64));
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;

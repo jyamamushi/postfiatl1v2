@@ -80,7 +80,7 @@ function encodeApprove(spender, amount) {
   // Function selector for approve(address,uint256) = 0x095ea7b3
   const selector = '0x095ea7b3';
   const paddedSpender = spender.toLowerCase().replace('0x', '').padStart(64, '0');
-  const paddedAmount = BigInt(amount).toString(16).padStart(64, '0');
+  const paddedAmount = encodeUint256(amount);
   return selector + paddedSpender + paddedAmount;
 }
 
