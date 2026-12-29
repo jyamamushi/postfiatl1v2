@@ -64,6 +64,24 @@ test('JS FastSwap encoder matches the frozen Rust conformance vector', () => {
   assert.ok(bytesToHex(canonical).startsWith('50464641535453574150494e54454e54'));
 });
 
+function encodeCommittee(validatorCount, quorum) {
+  const intent = conformanceIntent();
+  intent.domain.validator_count = validatorCount;
+  intent.domain.quorum = quorum;
+  return canonicalFastSwapIntentBytes(intent);
+}
+
+for (const [count, quorum] of [[[6], 5], [6, [5]], ['0x6', 5], [6, '5e0']]) {
+  test(`FastSwap rejects coerced committee fields ${JSON.stringify([count, quorum])}`, () => {
+    assert.throws(() => encodeCommittee(count, quorum), TypeError);
+  });
+}
+
+test('FastSwap preserves decimal committee encoding and enforces quorum', () => {
+  assert.deepEqual(encodeCommittee('6', '5'), encodeCommittee(6, 5));
+  assert.throws(() => encodeCommittee(6, 4), /non-canonical committee quorum/);
+});
+
 test('JS FastSwap encoder fails closed on malleable party and object order', () => {
   const swapped = conformanceIntent();
   [swapped.party_0, swapped.party_1] = [swapped.party_1, swapped.party_0];
