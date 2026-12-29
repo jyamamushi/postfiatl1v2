@@ -114,6 +114,31 @@ contract WETHBridgeVaultL1Test {
         require(token.balanceOf(address(vault)) == ONE_ETH_WEI, "remaining WETH");
     }
 
+    function testSurplusCannotCoverMissingObligation() public {
+        uint256 available = ONE_ETH_ATOMS - 1;
+        _deposit(available);
+        token.mint(address(vault), 1e9);
+        require(token.balanceOf(address(vault)) == ONE_ETH_WEI, "insufficient backing for test");
+
+        try vault.withdrawWithProof(bytes(""), bytes("")) {
+            revert("shortfall accepted");
+        } catch (bytes memory reason) {
+            bytes memory expected =
+                abi.encodeWithSelector(WETHBridgeVaultL1.InsufficientObligations.selector, available, ONE_ETH_ATOMS);
+            require(keccak256(reason) == keccak256(expected), "wrong shortfall error");
+        }
+        require(token.balanceOf(address(vault)) == ONE_ETH_WEI, "backing changed");
+        require(vault.totalObligations() == available, "obligations changed");
+        require(!vault.consumedWithdrawalIdCommitment(keccak256("pfeth-withdrawal")), "withdrawal consumed");
+        require(!vault.consumedBurnTxIdCommitment(keccak256("pfeth-burn")), "burn consumed");
+
+        _deposit(1);
+        vault.withdrawWithProof(bytes(""), bytes(""));
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == ONE_ETH_WEI, "wrong payout");
+        require(vault.totalObligations() == 0, "remaining obligations");
+        require(token.balanceOf(address(vault)) == 1e9, "wrong surplus");
+    }
+
     function testMultipleNotesCanExceedOldWeiU64Ceiling() public {
         uint256 twentyEthAtoms = 20 * ONE_ETH_ATOMS;
         _deposit(twentyEthAtoms);
