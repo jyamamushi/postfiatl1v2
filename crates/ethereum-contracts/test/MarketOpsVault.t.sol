@@ -83,6 +83,33 @@ contract MarketOpsVaultTest {
         _assertEq(vault.venue_reserve_balance(VENUE_ID), 0, "venue reserve");
     }
 
+    function testVaultRejectsSubstitutedBuyVenueAndAllowsConfiguredRetry() public {
+        MockVenue substitute = new MockVenue(asset);
+        venue.setPriceUsdE8(470_000_000);
+        substitute.setPriceUsdE8(470_000_000);
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
+        _fund(47_000_000);
+
+        MarketOpsVault.BuyRoute memory route = _route(pending_id);
+        route.venue = address(substitute);
+        try vault.executeBuy(envelope, route, 47_000_000, 10, 1_200) returns (uint256) {
+            revert("substituted venue accepted");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(
+                MarketOpsVault.RouteVenueMismatch.selector, VENUE_ID, address(venue), address(substitute)
+            );
+            require(keccak256(reason) == keccak256(expected), "wrong venue mismatch data");
+        }
+
+        _assertEq(reserve_token.balanceOf(address(substitute)), 0, "substitute paid");
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 47_000_000, "reserve remains");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(pending_id), 0, "deployed remains zero");
+
+        uint256 received = vault.executeBuy(envelope, _route(pending_id), 47_000_000, 10, 1_200);
+        _assertEq(received, 10, "received on retry");
+        _assertEq(reserve_token.balanceOf(address(venue)), 47_000_000, "configured venue payment");
+    }
+
     function testVaultRevertsAbovePriceLimit() public {
         venue.setPriceUsdE8(480_000_000);
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
