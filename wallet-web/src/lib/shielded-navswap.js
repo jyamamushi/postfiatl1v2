@@ -138,9 +138,9 @@ function integerField(obj, names) {
   for (const name of names) {
     const value = obj?.[name];
     if (value === undefined || value === null || value === '') continue;
-    const parsed = Number.parseInt(String(value), 10);
-    if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
-    return null;
+    if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
   }
   return null;
 }
