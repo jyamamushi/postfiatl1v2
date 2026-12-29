@@ -311,7 +311,16 @@ test('shielded quote normalization requires live commitment and non-expired expi
   assert.equal(live.ready, true);
   assert.equal(live.expired, false);
   assert.equal(live.can_run, false);
-  const expired = normalizeShieldedNavswapQuote(quote, 5001);
+  for (const expiry of ['5000ms', '5e3', 5000.5, [5000], '9007199254740992', ' 5000', -1]) {
+    const invalid = normalizeShieldedNavswapQuote({ ...quote, quote_expires_at_ms: expiry }, 3000);
+    assert.equal(invalid.ready, false, JSON.stringify(expiry));
+    assert.equal(invalid.quote_expires_at_ms, null);
+    assert.ok(invalid.missing.includes('quote_expires_at_ms'));
+  }
+
+  const numericQuote = { ...quote, quote_expires_at_ms: 5000 };
+  assert.equal(normalizeShieldedNavswapQuote(numericQuote, 4999).ready, true);
+  const expired = normalizeShieldedNavswapQuote(numericQuote, 5000);
   assert.equal(expired.ready, false);
   assert.equal(expired.expired, true);
   assert.ok(expired.missing.includes('quote_not_expired'));
