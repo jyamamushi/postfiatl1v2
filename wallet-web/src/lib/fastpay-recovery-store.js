@@ -22,7 +22,8 @@ function requirePending(pending, ownerPublicKeyHex) {
   const lockId = recoveryLockId(pending);
   const owner = recoveryOwner(pending);
   if (
-    !/^[0-9a-f]{96}$/.test(lockId)
+    typeof lockId !== 'string'
+    || !/^[0-9a-f]{96}$/.test(lockId)
     || !owner
     || owner.toLowerCase() !== String(ownerPublicKeyHex || '').toLowerCase()
   ) {
