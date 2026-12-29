@@ -38,6 +38,24 @@ test('FastPay recovery store is wallet-scoped, durable, and removable', () => {
   assert.deepEqual(loadFastPayRecoveries(storage, 'owner-pk'), []);
 });
 
+test('saveFastPayRecovery rejects array lock IDs without disturbing scalar upserts or removal', () => {
+  const storage = memoryStorage();
+  const owner = 'owner-pk';
+  const lockId = saveFastPayRecovery(storage, owner, pending(owner));
+  assert.throws(
+    () => saveFastPayRecovery(storage, owner, pending(owner, [lockId])),
+    /does not match this wallet/,
+  );
+  assert.deepEqual(loadFastPayRecoveries(storage, owner), [{ lock_id: lockId, pending: pending(owner) }]);
+
+  const updated = pending(owner, lockId);
+  updated.signed_order.signed_order.order.amount = 42;
+  saveFastPayRecovery(storage, owner, updated);
+  assert.deepEqual(loadFastPayRecoveries(storage, owner), [{ lock_id: lockId, pending: updated }]);
+  removeFastPayRecovery(storage, lockId);
+  assert.deepEqual(loadFastPayRecoveries(storage, owner), []);
+});
+
 test('FastPay recovery store refuses a record owned by another wallet', () => {
   const storage = memoryStorage();
   assert.throws(
