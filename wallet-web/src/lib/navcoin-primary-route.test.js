@@ -109,6 +109,19 @@ function navStatus(overrides = {}) {
   };
 }
 
+test('NAVCoin formatters reject rounded numbers but preserve exact atom values', () => {
+  const atoms = 9007199254740993n;
+  const rounded = Number(atoms);
+  assert.equal(formatNavcoinUnits(rounded, 6), '—');
+  assert.equal(formatNavcoinNav(rounded), '—');
+  assert.equal(formatNavcoinUnits(Number.MAX_SAFE_INTEGER, 0), '9,007,199,254,740,991');
+
+  for (const exact of [atoms, atoms.toString()]) {
+    assert.equal(formatNavcoinUnits(exact, 6), '9,007,199,254.740993');
+    assert.equal(formatNavcoinNav(exact), '$90,071,992.54740993');
+  }
+});
+
 test('parses, formats, and prices registered-precision NAVCoin amounts without floating point', () => {
   assert.equal(parseNavcoinUnits('100.000001', 6), 100000001n);
   assert.equal(parseNavcoinUnits('1.0000001', 6), null);
