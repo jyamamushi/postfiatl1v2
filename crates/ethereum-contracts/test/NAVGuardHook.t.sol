@@ -65,6 +65,33 @@ contract NAVGuardHookTest {
         _assertTrue(observation.observation_hash != bytes32(0), "observation hash");
     }
 
+    function testZeroPricePreservesSwapAndCheckpointHistory() public {
+        NAVGuardHook.SwapObservationInput memory input;
+        input.pool_id = POOL_ID;
+        input.price_usd_e8 = 2;
+        manager.afterSwap(input);
+        bytes32 root = hook.poolState(POOL_ID).swap_root;
+
+        input.price_usd_e8 = 0;
+        try manager.afterSwap(input) {
+            revert("zero price accepted");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(NAVGuardHook.InvalidObservation.selector, bytes32("price_usd_e8"));
+            _assertEqBytes32(keccak256(reason), keccak256(expected), "zero price error");
+        }
+
+        NAVGuardHook.PoolState memory state = hook.poolState(POOL_ID);
+        _assertEqUint(state.swap_count, 1, "swap count");
+        _assertEqUint(state.checkpoint_count, 1, "checkpoint count");
+        _assertEqBytes32(state.swap_root, root, "swap root");
+        _assertEqUint(hook.latestSwapObservation(POOL_ID).price_usd_e8, 2, "latest price");
+
+        input.price_usd_e8 = 1;
+        manager.afterSwap(input);
+        _assertEqUint64(hook.latestSwapObservation(POOL_ID).sequence, 2, "retry sequence");
+        _assertEqUint(hook.poolState(POOL_ID).checkpoint_count, 2, "retry checkpoint count");
+    }
+
     function testLiquidityChangeProducesDepthCheckpoint() public {
         bytes4 add_selector = manager.afterAddLiquidity(
             NAVGuardHook.DepthObservationInput({
