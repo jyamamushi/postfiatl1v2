@@ -105,6 +105,29 @@ contract MarketOpsAdversarialTest {
         _assertEq(vault.burned_atoms_by_asset(ASSET_ID), 10, "burned acquired units");
     }
 
+    function testCumulativeReserveDeploymentOneAtomOverAndAtCap() public {
+        (MarketOpsEnvelope memory envelope, bytes32 id) = _acceptedEnvelope(1, 90e8, 0, 0);
+        MarketOpsVault.BuyRoute memory route = _route(id);
+        _fund(90_000_001);
+        venue.setPriceUsdE8(450_000_000);
+        _assertEq(vault.executeBuy(envelope, route, 45_000_000, 10, 1_200), 10, "first buy");
+
+        try vault.executeBuy(envelope, route, 45_000_001, 10, 1_200) returns (uint256) {
+            revert("expected cumulative cap revert");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(MarketOpsVault.CapExceeded.selector, id, 90e8 + 100, 90e8);
+            _assertEq(keccak256(reason), keccak256(expected), "wrong cap error");
+        }
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 45_000_001, "reserve unchanged");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(id), 45e8, "deployment unchanged");
+        _assertEq(vault.burned_atoms_by_asset(ASSET_ID), 10, "burns unchanged");
+
+        _assertEq(vault.executeBuy(envelope, route, 45_000_000, 10, 1_200), 10, "received at cap");
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 1, "one reserve atom left");
+        _assertEq(vault.deployed_usd_e8_by_pending_id(id), 90e8, "deployed at cap");
+        _assertEq(vault.burned_atoms_by_asset(ASSET_ID), 20, "total burned");
+    }
+
     function testPremiumMintEscrowCannotLeaveWithoutSettlement() public {
         (MarketOpsEnvelope memory envelope,) = _acceptedEnvelope(1, 0, 100, 0);
         bytes32 escrow_id = controller.requestMint(envelope, 100);
