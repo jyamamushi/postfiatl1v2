@@ -95,13 +95,17 @@ export function navcoinRouteAuthorityNotice(market) {
   return market?.authorityCommitteeCurrent === false ? 'authority out of date' : '';
 }
 
-export function navcoinMarketsFromRoutes(report, assetMetadata = []) {
+function validateRouteRegistry(report) {
   if (!report || !['postfiat-pftl-uniswap-routes-status-v1', 'postfiat-pftl-uniswap-routes-status-v2'].includes(report.schema)
     || !Array.isArray(report.routes) || report.routes.length > 64
     || !Number.isSafeInteger(report.route_count)
     || report.route_count !== report.routes.length) {
     throw new Error('governed NAVCoin route registry response is malformed');
   }
+}
+
+export function navcoinMarketsFromRoutes(report, assetMetadata = []) {
+  validateRouteRegistry(report);
   if (!report.routes.every(row => row && typeof row === 'object'
     && !Array.isArray(row) && typeof row.route_live === 'boolean')) {
     throw new Error('governed NAVCoin route registry route_live must be boolean');
@@ -157,7 +161,7 @@ export async function loadNavcoinMarkets(rpc) {
     return navcoinMarketsFromRoutes(report);
   }
 
-  if (!Array.isArray(report.routes)) return navcoinMarketsFromRoutes(report);
+  validateRouteRegistry(report);
   const ids = [...new Set(report.routes
     .filter(row => row?.route_live === true)
     .flatMap(row => [row.native_nav_asset_id, row.settlement_asset_id])
