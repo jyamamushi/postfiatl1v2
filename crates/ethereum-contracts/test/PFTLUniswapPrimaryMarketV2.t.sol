@@ -241,6 +241,30 @@ contract PFTLUniswapPrimaryMarketV2Test {
         require(controller.outstandingMintedAtoms() == 249_900e6, "return burn blocked");
     }
 
+    function testChangingReturnRecipientCannotReuseBurnNonce() public {
+        PFTLUniswapPrimaryMarketV2.MintPacket memory packet = _packet(bytes32(uint256(41)));
+        address holder = packet.ethereumRecipient;
+        verifier.setAccepted(controller.packetDigest(packet), true);
+        controller.consumeMintOnly(packet);
+
+        bytes32 nonce = bytes32(uint256(42));
+        vm.prank(holder);
+        controller.burnForPftlReturn(100e6, "bob-pftl", nativeId, nonce);
+
+        vm.expectRevert(abi.encodeWithSelector(PFTLUniswapPrimaryMarketV2.ReturnNonceReplay.selector, nonce));
+        vm.prank(holder);
+        controller.burnForPftlReturn(200e6, "alice-pftl", nativeId, nonce);
+        require(controller.consumedReturnNonce(nonce), "nonce not consumed");
+        require(controller.totalReturnBurnedAtoms() == 100e6, "replay changed burns");
+        require(controller.outstandingMintedAtoms() == 249_900e6, "replay changed supply");
+        require(token.balanceOf(holder) == 249_900e6, "replay changed balance");
+
+        vm.prank(holder);
+        controller.burnForPftlReturn(200e6, "alice-pftl", nativeId, bytes32(uint256(43)));
+        require(controller.totalReturnBurnedAtoms() == 300e6, "fresh nonce burn");
+        require(controller.outstandingMintedAtoms() == 249_700e6, "fresh nonce supply");
+    }
+
     function testExpiredPacketCancellationSharesTheMintReplayFence() public {
         PFTLUniswapPrimaryMarketV2.MintPacket memory packet = _packet(bytes32(uint256(34)));
         packet.deadline = 500;
