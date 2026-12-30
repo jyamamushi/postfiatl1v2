@@ -28,10 +28,28 @@ contract ArcEraTest is IArcIngressProof {
     function rejected(bytes memory data) internal {
         try pin.admit(data, hex"01") {
             revert("admitted");
-        }
-            catch (bytes memory reason) {
+        } catch (bytes memory reason) {
             require(bytes4(reason) == PfUsdcArcIngressVerifier.InvalidEra.selector);
         }
+    }
+
+    function testConsumedIngressIdCannotAdvanceValidatorEra() public {
+        bytes32 one = bytes32(uint256(1));
+        bytes32 two = bytes32(uint256(2));
+        pin = new PfUsdcArcIngressVerifier(this, one, keccak256(new bytes(80)), 10, one);
+        pin.admit(journal(1, 11, 1, 1, 10), hex"01");
+
+        try pin.admit(journal(1, 12, 1, 2, 11), hex"01") {
+            revert("admitted consumed ID");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(PfUsdcArcIngressVerifier.InvalidProof.selector);
+            require(keccak256(reason) == keccak256(expected));
+        }
+        require(pin.head() == 11 && pin.validators() == one);
+        require(pin.consumed(one) && !pin.consumed(two));
+
+        pin.admit(journal(2, 12, 1, 2, 11), hex"01");
+        require(pin.head() == 12 && pin.validators() == two && pin.consumed(two));
     }
 
     function testRetiredEraRequiresPinnedTransitionWithinWindow() public {
