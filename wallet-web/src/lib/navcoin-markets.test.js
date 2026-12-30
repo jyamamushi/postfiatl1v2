@@ -178,6 +178,27 @@ test('governed NAVCoin registry rejects malformed and duplicate identities', () 
   }), /route id/);
 });
 
+test('invalid v1 route counts are rejected before asset metadata lookups', async () => {
+  for (const report of [
+    { route_count: 0, routes: [route] },
+    { route_count: 65, routes: Array(65).fill(route) },
+    { route_count: 0, routes: null },
+  ]) {
+    let assetInfoCalls = 0;
+    const rpc = {
+      async navcoinBridgeRoutes() {
+        return { ok: true, result: { schema: 'postfiat-pftl-uniswap-routes-status-v1', ...report } };
+      },
+      async assetInfo(assetId) {
+        assetInfoCalls++;
+        return { ok: true, result: { found: true, asset: { asset_id: assetId } } };
+      },
+    };
+    await assert.rejects(() => loadNavcoinMarkets(rpc), /governed NAVCoin route registry response is malformed/);
+    assert.equal(assetInfoCalls, 0);
+  }
+});
+
 test('live v1 route identity is hydrated from verified asset_info responses', async () => {
   const v1Route = { ...route };
   delete v1Route.native_nav_asset_code;
