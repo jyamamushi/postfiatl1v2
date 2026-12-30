@@ -450,6 +450,7 @@ function positiveBigInt(value) {
 }
 
 function nonNegativeBigInt(value) {
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) return null;
   const text = String(value ?? '').trim();
   return /^[0-9]+$/.test(text) ? BigInt(text) : null;
 }
