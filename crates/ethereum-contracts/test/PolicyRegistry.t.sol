@@ -47,6 +47,25 @@ contract PolicyRegistryTest {
         _assertTrue(!registry.isEnvelopeAccepted(envelope), "wrong parameter rejected");
     }
 
+    function testDistinctProgramsShareOneVenueIndex() public {
+        bytes32 first = _registerPolicy(10, 0);
+        bytes32 second = registry.registerPolicy(
+            bytes32(uint256(0x41)), POLICY_HASH, PARAMETER_HASH, VENUE_ID, POOL_CONFIG_HASH, HOOK_CODE_HASH, 10, 0
+        );
+
+        _assertTrue(first != second, "distinct policy ids");
+        _assertTrue(registry.isPolicyActive(first, 10), "first active");
+        _assertTrue(registry.isPolicyActive(second, 10), "second active");
+        _assertEq(registry.eligibleVenueCount(), 1, "shared venue indexed once");
+        _assertEq(registry.eligibleVenueIdAt(0), VENUE_ID, "shared venue at 0");
+
+        registry.deactivatePolicy(first, 11);
+        _assertTrue(!registry.isPolicyActive(first, 11), "first deactivated");
+        _assertTrue(registry.isPolicyActive(second, 11), "second still active");
+        _assertTrue(registry.is_eligible_venue(VENUE_ID), "shared venue still eligible");
+        _assertEq(registry.eligibleVenueCount(), 1, "venue count unchanged");
+    }
+
     function testDeactivationStopsFutureAcceptance() public {
         bytes32 policy_id = _registerPolicy(10, 0);
 
