@@ -70,6 +70,20 @@ async function fastPayCapabilities() {
   };
 }
 
+test('fastPayRecoveryWindow requires a valid, active height', () => {
+  const builder = new TxBuilder({});
+  const windowAt = (activation_height) => builder.fastPayRecoveryWindow({
+    ...FASTPAY_V3_CAPABILITIES,
+    policy: { ...FASTPAY_V3_CAPABILITIES.policy, activation_height },
+  }, 100);
+
+  for (const height of [undefined, null, 'invalid', [90], -1, 90.5, 101]) {
+    assert.throws(() => windowAt(height), /invalid or inactive/, `activation: ${JSON.stringify(height)}`);
+  }
+  assert.equal(windowAt(100).expires_at_height, 110);
+  assert.equal(windowAt(0).recovery_closes_at_height, 120);
+});
+
 test('sendTransfer without memos uses the existing v1 transfer path', async () => {
   const calls = [];
   const signedTransfer = { signed: 'v1' };

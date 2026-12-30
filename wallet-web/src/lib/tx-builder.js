@@ -277,6 +277,7 @@ export class TxBuilder {
 
   fastPayRecoveryWindow(capabilities, start) {
     const current = Number(capabilities?.current_height);
+    const activation = capabilities?.policy?.activation_height;
     const validity = Number(capabilities?.policy?.max_validity_blocks);
     const recovery = Number(capabilities?.policy?.max_recovery_blocks);
     const committeeEpoch = Number(capabilities?.committee_epoch);
@@ -294,7 +295,9 @@ export class TxBuilder {
       || validity <= 0
       || recovery <= 0
       || committeeEpoch <= 0
-      || current < Number(capabilities.policy.activation_height)
+      || !Number.isSafeInteger(activation)
+      || activation < 0
+      || current < activation
     ) {
       throw new Error('FastPay recovery capability is invalid or inactive');
     }
