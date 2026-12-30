@@ -64,6 +64,7 @@ export async function waitForPnokFixJob(
   while (Date.now() < deadline) {
     if (signal?.aborted) throw new DOMException('pNOK FIX polling aborted', 'AbortError');
     const result = await loadPnokFixJob(jobId, proxyAuthToken);
+    if (signal?.aborted) throw new DOMException('pNOK FIX polling aborted', 'AbortError');
     onStatus?.(result);
     if (TERMINAL.has(result.status)) return result;
     await new Promise((resolve, reject) => {
