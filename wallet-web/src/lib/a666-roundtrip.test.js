@@ -43,6 +43,22 @@ test('wallet start constructs the fixed action without pasted JSON', async (t) =
   await startA666Roundtrip('wallet-session-token');
 });
 
+for (const request of [loadA666RoundtripStatus, startA666Roundtrip]) {
+  for (const amount_atoms of [[10_000_000], '1e7', '0x989680']) {
+    test(`${request.name} rejects amount_atoms ${JSON.stringify(amount_atoms)}`, async (t) => {
+      t.mock.method(globalThis, 'fetch', async () => Response.json({ ...statusPayload, amount_atoms }));
+      await assert.rejects(request('wallet-session-token'), /identity mismatch/);
+    });
+  }
+  for (const amount_atoms of [10_000_000, '10000000']) {
+    test(`${request.name} accepts amount_atoms ${JSON.stringify(amount_atoms)}`, async (t) => {
+      const payload = { ...statusPayload, amount_atoms };
+      t.mock.method(globalThis, 'fetch', async () => Response.json(payload));
+      assert.deepEqual(await request('wallet-session-token'), payload);
+    });
+  }
+}
+
 test('wallet fails closed on missing auth and route identity mismatch', async (t) => {
   await assert.rejects(loadA666RoundtripStatus(''), /authorization is missing/);
   const originalFetch = globalThis.fetch;

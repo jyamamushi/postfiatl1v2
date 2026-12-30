@@ -27,7 +27,7 @@ async function authenticatedJson(url, proxyAuthToken, options = {}) {
   if (payload.schema !== A666_ROUNDTRIP_SCHEMA
       || payload.route !== A666_ROUNDTRIP_ROUTE
       || payload.amount !== A666_ROUNDTRIP_AMOUNT
-      || Number(payload.amount_atoms) !== 10_000_000) {
+      || (payload.amount_atoms !== 10_000_000 && payload.amount_atoms !== '10000000')) {
     throw new Error('A666 round-trip service identity mismatch');
   }
   return payload;
