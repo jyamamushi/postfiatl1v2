@@ -32,6 +32,28 @@ const quote = {
   expiry_height: 900,
 };
 
+function intentWithFee(maximum_fee_atoms) {
+  return buildPftlPrivateIntent({
+    quote: { ...quote, maximum_fee_atoms },
+    walletAddress: WALLET,
+    controlledWalletId: WALLET,
+    inputReference: 'transparent-pfusdc',
+    idempotencyKey: 'navcoin-browser-issue-01',
+  });
+}
+
+for (const fee of [true, [100], '1e2', '0x64', '9007199254740992', 0]) {
+  test(`rejects maximum fee ${JSON.stringify(fee)}`, () => {
+    assert.throws(() => intentWithFee(fee), /maximum fee/);
+  });
+}
+
+test('decimal string and numeric fee ceilings produce identical intents', () => {
+  const intent = intentWithFee('100');
+  assert.equal(intent.maximum_fee_atoms, 100);
+  assert.deepEqual(intent, intentWithFee(100));
+});
+
 test('builds the exact bounded intent and signs only inside WASM', () => {
   const intent = buildPftlPrivateIntent({
     quote,
