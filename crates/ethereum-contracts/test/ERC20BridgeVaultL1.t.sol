@@ -173,6 +173,40 @@ contract ERC20BridgeVaultL1Test {
         require(WITHDRAW_RECIPIENT != address(this), "withdrawal recipient must differ from depositor");
     }
 
+    function testProofWithdrawalRetryAndReplayAcrossPause() public {
+        _fundVaultThroughDeposit(1_000_000);
+        bytes32 withdrawal = keccak256("l1-withdrawal");
+        bytes32 burn = keccak256("l1-burn");
+        bytes memory request = abi.encodeCall(vault.withdrawWithProof, (bytes("values"), bytes("proof")));
+
+        vault.setPaused(true);
+        (bool ok, bytes memory result) = address(vault).call(request);
+        bytes memory expected = abi.encodeWithSelector(ERC20BridgeVaultL1.VaultPaused.selector);
+        require(!ok && keccak256(result) == keccak256(expected), "expected VaultPaused");
+        require(!vault.consumedWithdrawalIdCommitment(withdrawal), "paused withdrawal consumed");
+        require(!vault.consumedBurnTxIdCommitment(burn), "paused burn consumed");
+        require(token.balanceOf(address(vault)) == 1_000_000, "paused backing changed");
+        require(vault.totalObligations() == 1_000_000, "paused obligations changed");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == 0, "paused payout");
+
+        vault.setPaused(false);
+        (ok,) = address(vault).call(request);
+        require(ok, "retry failed");
+        require(vault.consumedWithdrawalIdCommitment(withdrawal), "withdrawal not consumed");
+        require(vault.consumedBurnTxIdCommitment(burn), "burn not consumed");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == WITHDRAW_AMOUNT, "retry payout mismatch");
+        require(token.balanceOf(address(vault)) == 600_000, "retry backing mismatch");
+        require(vault.totalObligations() == 600_000, "retry obligations mismatch");
+
+        // Enough backing remains for a second payout, so the replay guard must reject it.
+        (ok, result) = address(vault).call(request);
+        expected = abi.encodeWithSelector(ERC20BridgeVaultL1.WithdrawalAlreadyConsumed.selector, withdrawal);
+        require(!ok && keccak256(result) == keccak256(expected), "expected WithdrawalAlreadyConsumed");
+        require(token.balanceOf(address(vault)) == 600_000, "replay changed backing");
+        require(vault.totalObligations() == 600_000, "replay changed obligations");
+        require(token.balanceOf(WITHDRAW_RECIPIENT) == WITHDRAW_AMOUNT, "replay paid twice");
+    }
+
     function testWithdrawalReplayRevertsNegativeTest() public {
         _fundVaultThroughDeposit(1_000_000);
         vault.withdrawWithProof(bytes(""), bytes(""));
