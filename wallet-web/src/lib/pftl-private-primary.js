@@ -65,7 +65,7 @@ async function requestJson(path, {
 }
 
 function safePositiveInteger(value, label) {
-  const number = Number(value);
+  const number = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
   if (!Number.isSafeInteger(number) || number <= 0) {
     throw new Error(`${label} is not a positive safe integer`);
   }
