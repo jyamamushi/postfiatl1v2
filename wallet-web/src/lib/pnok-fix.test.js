@@ -5,6 +5,7 @@ import {
   createPnokFixClientRequestId,
   formatAssetAtoms,
   verifyPnokFixQuote,
+  waitForPnokFixJob,
 } from './pnok-fix.js';
 
 const BASE = '01'.repeat(48);
@@ -69,6 +70,26 @@ test('fails closed when max_fills exceeds aggregate atom capacity', () => {
   list.result.fixes[0].state.packet.capacity_base_atoms = 20_000_000;
   list.result.fixes[0].state.packet.capacity_quote_atoms = 210;
   assert.throws(() => verifyPnokFixQuote(readiness, list, quote), /exactly one active/);
+});
+
+test('aborting during a pNOK FIX status read suppresses even an accepted job', async (t) => {
+  const controller = new AbortController();
+  const onStatus = t.mock.fn();
+  t.mock.method(globalThis, 'fetch', async () => {
+    controller.abort();
+    return Response.json({
+      ok: true,
+      schema: 'postfiat-pnok-private-fix-wallet-job-status-v1',
+      job_id: 'job-1',
+      status: 'accepted',
+    });
+  });
+
+  await assert.rejects(
+    waitForPnokFixJob('job-1', { signal: controller.signal, onStatus }),
+    { name: 'AbortError' },
+  );
+  assert.equal(onStatus.mock.callCount(), 0);
 });
 
 test('generates bounded durable request IDs', () => {
