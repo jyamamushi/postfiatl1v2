@@ -249,6 +249,31 @@ contract MintControllerTest {
         _assertEq(asset.balanceOf(address(this)), 100, "released against locked liquidity");
     }
 
+    function testReleaseMintCountsProceedsAndLockedLiquidityOnce() public {
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
+        bytes32 escrow_id = controller.requestMint(envelope, 100);
+        bytes32 proof_hash = bytes32(uint256(0x5555));
+        _attest(pending_id, escrow_id, proof_hash, 300e8, 200e8);
+        MintController.SettlementProof memory proof = MintController.SettlementProof({
+            recipient: address(this),
+            settled_proceeds_usd_e8: 300e8,
+            locked_liquidity_usd_e8: 200e8,
+            proceeds_settled: true,
+            liquidity_locked: true,
+            proof_hash: proof_hash
+        });
+
+        controller.releaseMint(envelope, escrow_id, proof);
+        _assertTrue(controller.getEscrow(escrow_id).released, "released");
+        _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), 0, "escrowed");
+        _assertEq(controller.settled_value_usd_e8_by_pending_id(pending_id), 500e8, "settled value");
+
+        _expectReleaseRevert(envelope, escrow_id, proof);
+        _assertEq(controller.settled_value_usd_e8_by_pending_id(pending_id), 500e8, "value after retry");
+        _assertEq(controller.released_mint_atoms_by_pending_id(pending_id), 100, "released pending");
+        _assertEq(asset.balanceOf(address(this)), 100, "beneficiary balance");
+    }
+
     function _acceptedEnvelope(uint64 epoch, uint256 max_mint_atoms)
         private
         returns (MarketOpsEnvelope memory envelope, bytes32 pending_id)
