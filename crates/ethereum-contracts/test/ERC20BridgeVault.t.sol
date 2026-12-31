@@ -46,10 +46,7 @@ contract ERC20BridgeVaultTest {
             vault.depositIdV2(address(this), 1_000_000, recipient_hash, bytes32(uint256(0x1234)), route_binding);
 
         bytes32 deposit_id = vault.depositV2(
-            1_000_000,
-            "bridge-recipient-000000000000000000000000",
-            bytes32(uint256(0x1234)),
-            route_binding
+            1_000_000, "bridge-recipient-000000000000000000000000", bytes32(uint256(0x1234)), route_binding
         );
 
         _assertEq(deposit_id, expected_deposit_id, "deposit id");
@@ -57,10 +54,7 @@ contract ERC20BridgeVaultTest {
         _assertEq(token.balanceOf(address(vault)), 1_000_000, "vault balance");
         _assertEq(token.balanceOf(address(this)), 0, "depositor balance");
         _expectDepositV2Revert(
-            1_000_000,
-            "bridge-recipient-000000000000000000000000",
-            bytes32(uint256(0x1234)),
-            route_binding
+            1_000_000, "bridge-recipient-000000000000000000000000", bytes32(uint256(0x1234)), route_binding
         );
     }
 
@@ -101,6 +95,31 @@ contract ERC20BridgeVaultTest {
             "claimed"
         );
         _expectClaimRevert(pending_id);
+    }
+
+    function testFinalizedWithdrawalsCanBeClaimedInReverseOrder() public {
+        address second_recipient = address(0xCAFE);
+        token.mint(address(vault), 900_000);
+        vm.warp(1_000);
+        bytes32 first = _submitApproved(_packet(400_000, RECIPIENT, bytes32("first")), PFTL_WITHDRAWAL_HASH);
+        bytes32 second =
+            _submitApproved(_packet(500_000, second_recipient, bytes32("second")), _pftlHash("second hash"));
+
+        vm.warp(1_100);
+        vault.finalizeWithdrawal(first);
+        vault.finalizeWithdrawal(second);
+
+        vault.claimWithdrawal(second);
+        _assertEq(token.balanceOf(second_recipient), 500_000, "second paid");
+        _assertEq(token.balanceOf(RECIPIENT), 0, "first unpaid");
+        _assertTrue(vault.isWithdrawalClaimable(first), "first still claimable");
+        _assertTrue(!vault.isWithdrawalClaimable(second), "second no longer claimable");
+
+        vault.claimWithdrawal(first);
+        _assertEq(token.balanceOf(RECIPIENT), 400_000, "first paid");
+        _assertEq(token.balanceOf(address(vault)), 0, "vault empty");
+        _assertTrue(vault.getWithdrawalStatus(first) == ERC20BridgeVault.WithdrawalStatus.Claimed, "first claimed");
+        _assertTrue(vault.getWithdrawalStatus(second) == ERC20BridgeVault.WithdrawalStatus.Claimed, "second claimed");
     }
 
     function testChallengedWithdrawalFreezesAndCannotPay() public {
