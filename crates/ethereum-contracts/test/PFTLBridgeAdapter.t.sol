@@ -7,6 +7,7 @@ import {PolicyRegistry} from "../src/PolicyRegistry.sol";
 
 interface Vm {
     function warp(uint256 timestamp) external;
+    function expectRevert(bytes calldata revertData) external;
 }
 
 contract PFTLBridgeAdapterTest {
@@ -73,6 +74,28 @@ contract PFTLBridgeAdapterTest {
         _assertEq(
             adapter.accepted_envelope_by_asset_epoch(adapter.assetEpochKey(ASSET_ID, 1)), pending_id, "accepted index"
         );
+    }
+
+    function testFinalizeEnvelopesRollsBackAndRetries() public {
+        vm.warp(1_000);
+        bytes32 first = adapter.submitEnvelope(_envelope(1, 1_100, 1_600, 950), ENVELOPE_HASH);
+        bytes32 second = adapter.submitEnvelope(_envelope(2, 1_100, 1_600, 950), OTHER_ENVELOPE_HASH);
+        adapter.challengeEnvelope(second, PFTLBridgeAdapter.ChallengeFault.HashMismatch);
+
+        vm.warp(1_100);
+        bytes32[] memory ids = new bytes32[](2);
+        ids[0] = first;
+        ids[1] = bytes32(0);
+        vm.expectRevert(abi.encodeWithSelector(PFTLBridgeAdapter.UnknownEnvelope.selector, bytes32(0)));
+        adapter.finalizeEnvelopes(ids);
+        _assertTrue(adapter.getEnvelopeStatus(first) == PFTLBridgeAdapter.EnvelopeStatus.Pending, "first rolled back");
+
+        ids[1] = second;
+        adapter.finalizeEnvelopes(ids);
+        _assertTrue(adapter.getEnvelopeStatus(first) == PFTLBridgeAdapter.EnvelopeStatus.Accepted, "first accepted");
+        _assertTrue(adapter.getEnvelopeStatus(second) == PFTLBridgeAdapter.EnvelopeStatus.Frozen, "second frozen");
+        _assertEq(adapter.mintCapAtoms(first), 8_300, "accepted mint cap");
+        _assertEq(adapter.mintCapAtoms(second), 0, "frozen mint cap");
     }
 
     function testStaleDataWindowRejected() public {
