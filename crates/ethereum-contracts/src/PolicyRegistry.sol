@@ -24,6 +24,7 @@ contract PolicyRegistry {
     error InvalidDeactivationEpoch(uint64 activation_epoch, uint64 deactivation_epoch);
     error PolicyAlreadyRegistered(bytes32 policy_id);
     error PolicyNotRegistered(bytes32 policy_id);
+    error EmptyPolicyBatch();
     error PolicyAlreadyDeactivated(bytes32 policy_id, uint64 deactivation_epoch);
     error ParameterHashChanged(
         bytes32 parameter_identity, bytes32 existing_parameter_hash, bytes32 attempted_parameter_hash
@@ -138,7 +139,16 @@ contract PolicyRegistry {
         );
     }
 
-    function deactivatePolicy(bytes32 policy_id, uint64 deactivation_epoch) external onlyOwner {
+    function deactivatePolicies(bytes32[] calldata ids, uint64 epoch) external onlyOwner {
+        if (ids.length == 0) {
+            revert EmptyPolicyBatch();
+        }
+        for (uint256 i; i < ids.length; ++i) {
+            deactivatePolicy(ids[i], epoch);
+        }
+    }
+
+    function deactivatePolicy(bytes32 policy_id, uint64 deactivation_epoch) public onlyOwner {
         Policy storage policy = policies[policy_id];
         if (!policy.registered) {
             revert PolicyNotRegistered(policy_id);
