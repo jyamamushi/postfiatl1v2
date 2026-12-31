@@ -83,6 +83,28 @@ contract MarketOpsVaultTest {
         _assertEq(vault.venue_reserve_balance(VENUE_ID), 0, "venue reserve");
     }
 
+    function testPrimaryBuyPreservesSecondVenueReserve() public {
+        bytes32 second_id = bytes32(uint256(0x40));
+        MockVenue second_venue = new MockVenue(asset);
+        vault.setVenue(second_id, address(second_venue));
+        reserve_token.mint(address(this), 7_000_000);
+        reserve_token.approve(address(vault), 7_000_000);
+        vault.fundVenueReserve(second_id, 7_000_000);
+
+        venue.setPriceUsdE8(470_000_000);
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
+        _fund(47_000_000);
+
+        uint256 received = vault.executeBuy(envelope, _route(pending_id), 47_000_000, 10, 1_200);
+
+        _assertEq(received, 10, "received");
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 0, "primary reserve");
+        _assertEq(vault.venue_reserve_balance(second_id), 7_000_000, "second reserve");
+        _assertEq(reserve_token.balanceOf(address(vault)), 7_000_000, "vault balance");
+        _assertEq(reserve_token.balanceOf(address(venue)), 47_000_000, "primary credit");
+        _assertEq(reserve_token.balanceOf(address(second_venue)), 0, "second credit");
+    }
+
     function testVaultRevertsAbovePriceLimit() public {
         venue.setPriceUsdE8(480_000_000);
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);
