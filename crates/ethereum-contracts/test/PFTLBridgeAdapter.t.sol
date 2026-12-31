@@ -75,6 +75,29 @@ contract PFTLBridgeAdapterTest {
         );
     }
 
+    function testOverlappingEpochsKeepIndependentCaps() public {
+        vm.warp(1_000);
+        bytes32 first = adapter.submitEnvelope(_envelope(1, 1_100, 1_600, 950), ENVELOPE_HASH);
+        bytes32 second = adapter.submitEnvelope(_envelope(2, 1_100, 1_400, 950), OTHER_ENVELOPE_HASH);
+
+        vm.warp(1_100);
+        adapter.finalizeEnvelope(second);
+        _assertTrue(adapter.isEnvelopeExecutable(second), "epoch 2 executable");
+        _assertTrue(!adapter.isEnvelopeExecutable(first), "epoch 1 still pending");
+
+        vm.warp(1_401);
+        adapter.finalizeEnvelope(first);
+        _assertEq(adapter.latest_epoch_by_asset(ASSET_ID), 2, "latest epoch");
+        _assertEq(adapter.accepted_envelope_by_asset_epoch(adapter.assetEpochKey(ASSET_ID, 1)), first, "epoch 1 index");
+        _assertEq(adapter.accepted_envelope_by_asset_epoch(adapter.assetEpochKey(ASSET_ID, 2)), second, "epoch 2 index");
+        _assertTrue(adapter.isEnvelopeExecutable(first), "epoch 1 executable");
+        _assertTrue(!adapter.isEnvelopeExecutable(second), "epoch 2 expired");
+        _assertEq(adapter.reserveDeployCapUsdE8(first), 25_875e8, "epoch 1 reserve cap");
+        _assertEq(adapter.mintCapAtoms(first), 8_300, "epoch 1 mint cap");
+        _assertEq(adapter.reserveDeployCapUsdE8(second), 0, "expired reserve cap");
+        _assertEq(adapter.mintCapAtoms(second), 0, "expired mint cap");
+    }
+
     function testStaleDataWindowRejected() public {
         vm.warp(1_000);
         MarketOpsEnvelope memory envelope = _envelope(1, 1_100, 1_600, 900);
