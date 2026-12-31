@@ -103,6 +103,32 @@ contract ERC20BridgeVaultTest {
         _expectClaimRevert(pending_id);
     }
 
+    function testFundedWithdrawalFinalizesAtChallengeWindowBoundary() public {
+        token.mint(address(vault), 500);
+        vm.warp(1_000);
+        bytes32 pending_id = _submitApproved(_packet(500, RECIPIENT, bytes32(uint256(0x120))), PFTL_WITHDRAWAL_HASH);
+
+        vm.warp(1_099);
+        try vault.finalizeWithdrawal(pending_id) {
+            revert("finalized before challenge window closed");
+        } catch (bytes memory reason) {
+            bytes memory expected =
+                abi.encodeWithSelector(ERC20BridgeVault.ChallengeWindowOpen.selector, uint64(1_099), uint64(1_100));
+            _assertEq(keccak256(reason), keccak256(expected), "challenge window error");
+        }
+        _assertTrue(vault.getWithdrawalStatus(pending_id) == ERC20BridgeVault.WithdrawalStatus.Pending, "pending");
+        _assertEq(token.balanceOf(address(vault)), 500, "vault retained funds");
+        _assertEq(token.balanceOf(RECIPIENT), 0, "recipient unpaid");
+
+        vm.warp(1_100);
+        vault.finalizeWithdrawal(pending_id);
+        _assertTrue(vault.getWithdrawalStatus(pending_id) == ERC20BridgeVault.WithdrawalStatus.Accepted, "accepted");
+        vault.claimWithdrawal(pending_id);
+        _assertTrue(vault.getWithdrawalStatus(pending_id) == ERC20BridgeVault.WithdrawalStatus.Claimed, "claimed");
+        _assertEq(token.balanceOf(RECIPIENT), 500, "recipient paid");
+        _assertEq(token.balanceOf(address(vault)), 0, "vault empty");
+    }
+
     function testChallengedWithdrawalFreezesAndCannotPay() public {
         token.mint(address(vault), 1_000_000);
         vm.warp(1_000);
