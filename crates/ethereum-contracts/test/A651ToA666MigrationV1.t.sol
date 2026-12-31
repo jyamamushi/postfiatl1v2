@@ -98,6 +98,30 @@ contract A651ToA666MigrationV1Test {
         require(migration.totalA666Released() == expected, "wrong release total");
     }
 
+    function testFullMigrationExhaustsReserveAfterZeroRecipientRevert() external {
+        a651.mint(holder, SNAPSHOT_A651_ATOMS);
+        vm.prank(holder);
+        try migration.migrate(SNAPSHOT_A651_ATOMS, address(0)) {
+            revert("zero recipient accepted");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(
+                A651ToA666MigrationV1.ZeroAddress.selector, bytes32("recipient")
+            );
+            require(keccak256(reason) == keccak256(expected), "wrong recipient error");
+        }
+        require(a651.balanceOf(holder) == SNAPSHOT_A651_ATOMS, "legacy balance changed");
+        require(migration.remainingA666Reserve() == OPENING_A666_ATOMS, "reserve changed");
+
+        vm.prank(holder);
+        uint256 released = migration.migrate(SNAPSHOT_A651_ATOMS, holder);
+        require(released == OPENING_A666_ATOMS, "wrong released amount");
+        require(a666.balanceOf(holder) == OPENING_A666_ATOMS, "wrong successor balance");
+        require(migration.totalA666Released() == OPENING_A666_ATOMS, "wrong release total");
+        require(migration.remainingA666Reserve() == 0, "reserve not exhausted");
+        require(a651.balanceOf(holder) == 0, "legacy balance not burned");
+        require(migration.totalA651Burned() == SNAPSHOT_A651_ATOMS, "wrong burn total");
+    }
+
     function testMigrationFailsAtomicallyWhenSuccessorReserveIsInsufficient() external {
         uint256 oldAmount = 4_000e18;
         a651.mint(holder, oldAmount);
