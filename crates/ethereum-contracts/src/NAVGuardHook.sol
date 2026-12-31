@@ -178,7 +178,15 @@ contract NAVGuardHook {
         owner = new_owner;
     }
 
-    function registerPool(bytes32 pool_id, bytes32 pool_config_hash) external onlyOwner {
+    function registerPoolWithState(bytes32 pool_id, bytes32 pool_config_hash, bytes32 pftl_state_hash)
+        external
+        onlyOwner
+    {
+        registerPool(pool_id, pool_config_hash);
+        updatePFTLState(pool_id, pftl_state_hash);
+    }
+
+    function registerPool(bytes32 pool_id, bytes32 pool_config_hash) public onlyOwner {
         if (pool_id == bytes32(0)) {
             revert ZeroField("pool_id");
         }
@@ -195,7 +203,7 @@ contract NAVGuardHook {
         emit PoolRegistered(pool_id, pool_config_hash, address(this));
     }
 
-    function updatePFTLState(bytes32 pool_id, bytes32 pftl_state_hash) external onlyOwner {
+    function updatePFTLState(bytes32 pool_id, bytes32 pftl_state_hash) public onlyOwner {
         if (pftl_state_hash == bytes32(0)) {
             revert ZeroField("pftl_state_hash");
         }
