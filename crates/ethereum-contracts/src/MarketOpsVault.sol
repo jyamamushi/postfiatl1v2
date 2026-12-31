@@ -47,6 +47,7 @@ contract MarketOpsVault {
     error InvalidAmount();
     error DeadlineExpired(uint256 now_timestamp, uint256 deadline);
     error VenueNotConfigured(bytes32 venue_id);
+    error VenueMismatch(address expected, address current);
     error RouteVenueMismatch(bytes32 venue_id, address expected, address actual);
     error EnvelopeDigestMismatch(bytes32 expected, bytes32 actual);
     error EnvelopeNotExecutable(bytes32 pending_id);
@@ -162,7 +163,18 @@ contract MarketOpsVault {
         emit BridgeAdapterSet(address(adapter));
     }
 
-    function setVenue(bytes32 venue_id, address venue) external onlyOwner {
+    function replaceVenue(bytes32 id, address expected, address next) external onlyOwner {
+        address current = venue_by_id[id];
+        if (current == address(0)) {
+            revert VenueNotConfigured(id);
+        }
+        if (current != expected) {
+            revert VenueMismatch(expected, current);
+        }
+        setVenue(id, next);
+    }
+
+    function setVenue(bytes32 venue_id, address venue) public onlyOwner {
         if (venue_id == bytes32(0)) {
             revert ZeroAddress("venue_id");
         }
