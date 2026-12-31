@@ -98,6 +98,29 @@ contract A651ToA666MigrationV1Test {
         require(migration.totalA666Released() == expected, "wrong release total");
     }
 
+    function testTwoHoldersMigrateToSameRecipient() external {
+        address secondHolder = address(0xCA11);
+        address recipient = address(0xD00D);
+        a651.mint(holder, 11e18);
+        a651.mint(secondHolder, 21e18);
+        uint256 expected = migration.quote(10e18) + migration.quote(20e18);
+        uint256 reserveBefore = a666.balanceOf(address(migration));
+
+        vm.prank(holder);
+        migration.migrate(10e18, recipient);
+        vm.prank(secondHolder);
+        migration.migrate(20e18, recipient);
+
+        require(a651.balanceOf(holder) == 1e18, "wrong first holder remainder");
+        require(a651.balanceOf(secondHolder) == 1e18, "wrong second holder remainder");
+        require(a666.balanceOf(holder) == 0, "first holder received successor");
+        require(a666.balanceOf(secondHolder) == 0, "second holder received successor");
+        require(a666.balanceOf(recipient) == expected, "wrong recipient credit");
+        require(reserveBefore - a666.balanceOf(address(migration)) == expected, "wrong reserve decrease");
+        require(migration.totalA651Burned() == 30e18, "wrong burn total");
+        require(migration.totalA666Released() == expected, "wrong release total");
+    }
+
     function testMigrationFailsAtomicallyWhenSuccessorReserveIsInsufficient() external {
         uint256 oldAmount = 4_000e18;
         a651.mint(holder, oldAmount);
