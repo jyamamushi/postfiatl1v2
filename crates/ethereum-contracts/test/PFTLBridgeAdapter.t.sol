@@ -46,6 +46,22 @@ contract PFTLBridgeAdapterTest {
         );
     }
 
+    function testRotateProposerRollsBackAndRetries() public {
+        adapter.setProposerApproval(address(11), true);
+        try adapter.rotateProposer(address(11), address(0)) {
+            revert("expected ZeroAddress");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(PFTLBridgeAdapter.ZeroAddress.selector, bytes32("proposer"));
+            assert(keccak256(reason) == keccak256(expected));
+        }
+        assert(adapter.approved_proposer(address(11)));
+        assert(!adapter.approved_proposer(address(0)));
+
+        adapter.rotateProposer(address(11), address(12));
+        assert(!adapter.approved_proposer(address(11)));
+        assert(adapter.approved_proposer(address(12)));
+    }
+
     function testValidEnvelopeFinalizesAccepted() public {
         vm.warp(1_000);
         MarketOpsEnvelope memory envelope = _envelope(1, 1_100, 1_600, 950);

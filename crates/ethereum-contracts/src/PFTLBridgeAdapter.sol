@@ -41,6 +41,7 @@ contract PFTLBridgeAdapter {
     error ZeroOwner();
     error ZeroAddress(bytes32 field);
     error NotApprovedProposer(address proposer);
+    error InvalidRotation();
     error AdapterPaused();
     error InvalidEnvelopeHashLength(uint256 length);
     error WrongBinding(bytes32 field);
@@ -162,12 +163,20 @@ contract PFTLBridgeAdapter {
         owner = new_owner;
     }
 
-    function setProposerApproval(address proposer, bool approved) external onlyOwner {
+    function setProposerApproval(address proposer, bool approved) public onlyOwner {
         if (proposer == address(0)) {
             revert ZeroAddress("proposer");
         }
         approved_proposer[proposer] = approved;
         emit ProposerApprovalSet(proposer, approved);
+    }
+
+    function rotateProposer(address old, address next) external onlyOwner {
+        if (!approved_proposer[old] || approved_proposer[next]) {
+            revert InvalidRotation();
+        }
+        setProposerApproval(old, false);
+        setProposerApproval(next, true);
     }
 
     function setPaused(bool paused_) external onlyOwner {
