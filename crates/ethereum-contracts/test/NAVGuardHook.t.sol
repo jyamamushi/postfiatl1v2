@@ -27,6 +27,26 @@ contract NAVGuardHookTest {
         hook.updatePFTLState(POOL_ID, PFTL_STATE_HASH);
     }
 
+    function testRefreshIfCurrentRejectsStaleExpectation() public {
+        bytes32 first = bytes32(uint256(11));
+        bytes32 next = bytes32(uint256(12));
+        vm.warp(1100);
+        hook.refreshIfCurrent(POOL_ID, PFTL_STATE_HASH, first);
+
+        vm.warp(1200);
+        try hook.refreshIfCurrent(POOL_ID, PFTL_STATE_HASH, next) {
+            revert("stale refresh succeeded");
+        } catch (bytes memory reason) {
+            assert(keccak256(reason) == keccak256(abi.encodeWithSelector(NAVGuardHook.StateChanged.selector)));
+        }
+        NAVGuardHook.PoolState memory state = hook.poolState(POOL_ID);
+        assert(state.pftl_state_hash == first && state.pftl_state_updated_at == 1100);
+
+        hook.refreshIfCurrent(POOL_ID, first, next);
+        state = hook.poolState(POOL_ID);
+        assert(state.pftl_state_hash == next && state.pftl_state_updated_at == 1200);
+    }
+
     function testSwapProducesObservation() public {
         bytes4 before_selector = manager.beforeSwap(POOL_ID);
         _assertEqBytes4(before_selector, NAVGuardHook.beforeSwap.selector, "before selector");

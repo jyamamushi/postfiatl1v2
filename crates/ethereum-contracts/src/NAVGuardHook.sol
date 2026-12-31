@@ -195,7 +195,16 @@ contract NAVGuardHook {
         emit PoolRegistered(pool_id, pool_config_hash, address(this));
     }
 
-    function updatePFTLState(bytes32 pool_id, bytes32 pftl_state_hash) external onlyOwner {
+    error StateChanged();
+
+    function refreshIfCurrent(bytes32 id, bytes32 expected, bytes32 next) external onlyOwner {
+        if (_registeredPool(id).pftl_state_hash != expected) {
+            revert StateChanged();
+        }
+        updatePFTLState(id, next);
+    }
+
+    function updatePFTLState(bytes32 pool_id, bytes32 pftl_state_hash) public onlyOwner {
         if (pftl_state_hash == bytes32(0)) {
             revert ZeroField("pftl_state_hash");
         }
