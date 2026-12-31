@@ -136,6 +136,32 @@ contract MintControllerTest {
         _assertEq(controller.released_mint_atoms_by_pending_id(pending_id), 0, "mismatched release not recorded");
     }
 
+    function testReleaseMintAfterCorrectingProceedsSettledFlag() public {
+        (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
+        bytes32 escrow_id = controller.requestMint(envelope, 100);
+        MintController.SettlementProof memory proof = _settledProof(500e8);
+        _attest(pending_id, escrow_id, proof.proof_hash, 500e8, 0);
+
+        proof.proceeds_settled = false;
+        try controller.releaseMint(envelope, escrow_id, proof) {
+            revert("accepted false proceeds_settled");
+        } catch (bytes memory reason) {
+            bytes memory expected = abi.encodeWithSelector(MintController.SettlementProofMismatch.selector);
+            _assertEq(keccak256(reason), keccak256(expected), "wrong revert");
+        }
+        _assertTrue(!controller.used_settlement_proof_hash(proof.proof_hash), "proof consumed");
+        _assertTrue(!controller.getEscrow(escrow_id).released, "premature release");
+        _assertEq(controller.escrowed_atoms_by_asset(ASSET_ID), 100, "escrowed");
+
+        proof.proceeds_settled = true;
+        controller.releaseMint(envelope, escrow_id, proof);
+
+        _assertTrue(controller.used_settlement_proof_hash(proof.proof_hash), "proof unused");
+        _assertTrue(controller.getEscrow(escrow_id).released, "not released");
+        _assertEq(controller.settled_value_usd_e8_by_pending_id(pending_id), 500e8, "settled value");
+        _assertEq(asset.balanceOf(address(this)), 100, "beneficiary balance");
+    }
+
     function testSettlementRecordIsBoundToEscrowAndConsumedOnce() public {
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 8_300);
         bytes32 first_escrow_id = controller.requestMint(envelope, 100);
