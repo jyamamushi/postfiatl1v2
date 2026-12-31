@@ -8,6 +8,7 @@ import {PolicyRegistry} from "../src/PolicyRegistry.sol";
 
 interface VaultVm {
     function warp(uint256 timestamp) external;
+    function expectRevert(bytes calldata reason) external;
 }
 
 contract MarketOpsVaultTest {
@@ -68,6 +69,20 @@ contract MarketOpsVaultTest {
         );
         vault.setBridgeAdapter(IPFTLBridgeAdapter(address(adapter)));
         vault.setVenue(VENUE_ID, address(venue));
+    }
+
+    function testStaleVenueRotationPreservesReserve() public {
+        _fund(123);
+        address original = address(venue);
+        address replacement = address(new MockVenue(asset));
+        vault.replaceVenue(VENUE_ID, original, replacement);
+
+        vm.expectRevert(abi.encodeWithSelector(MarketOpsVault.VenueMismatch.selector, original, replacement));
+        vault.replaceVenue(VENUE_ID, original, address(0xBEEF));
+
+        require(vault.venue_by_id(VENUE_ID) == replacement, "replacement retained");
+        _assertEq(vault.venue_reserve_balance(VENUE_ID), 123, "reserve ledger");
+        _assertEq(reserve_token.balanceOf(address(vault)), 123, "reserve tokens");
     }
 
     function testVaultBuysBelowPriceLimit() public {
