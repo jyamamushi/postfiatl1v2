@@ -11,6 +11,7 @@ interface VmMigration {
     function prank(address sender) external;
     function expectRevert() external;
     function expectRevert(bytes4 selector) external;
+    function expectRevert(bytes calldata revertData) external;
 }
 
 contract MigrationTokenMock is IERC20MigrationToken {
@@ -96,6 +97,34 @@ contract A651ToA666MigrationV1Test {
         require(a666.balanceOf(holder) == expected, "wrong successor balance");
         require(migration.totalA651Burned() == oldAmount, "wrong burn total");
         require(migration.totalA666Released() == expected, "wrong release total");
+    }
+
+    function testMigratePairRollsBackInvalidSecondRecipientAndRetries() external {
+        address first = address(0xA1);
+        address second = address(0xA2);
+        a651.mint(holder, 30e18);
+
+        vm.prank(holder);
+        vm.expectRevert(abi.encodeWithSelector(A651ToA666MigrationV1.ZeroAddress.selector, bytes32("recipient")));
+        migration.migratePair(10e18, first, 20e18, address(0));
+
+        require(migration.totalA651Burned() == 0, "burn total not reverted");
+        require(migration.totalA666Released() == 0, "release total not reverted");
+        require(a666.balanceOf(first) == 0, "first payout not reverted");
+        require(a651.balanceOf(holder) == 30e18, "holder burn not reverted");
+
+        uint256 firstQuote = migration.quote(10e18);
+        uint256 secondQuote = migration.quote(20e18);
+        require(firstQuote == 78_465_493 && secondQuote == 156_930_987, "wrong quotes");
+        vm.prank(holder);
+        (uint256 firstOut, uint256 secondOut) = migration.migratePair(10e18, first, 20e18, second);
+
+        require(firstOut == firstQuote && secondOut == secondQuote, "wrong returns");
+        require(a666.balanceOf(first) == firstQuote, "wrong first payout");
+        require(a666.balanceOf(second) == secondQuote, "wrong second payout");
+        require(a651.balanceOf(holder) == 0, "legacy balance not burned");
+        require(migration.totalA651Burned() == 30e18, "wrong burn total");
+        require(migration.totalA666Released() == firstQuote + secondQuote, "wrong release total");
     }
 
     function testMigrationFailsAtomicallyWhenSuccessorReserveIsInsufficient() external {

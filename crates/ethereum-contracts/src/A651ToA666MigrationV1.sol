@@ -84,11 +84,16 @@ contract A651ToA666MigrationV1 {
         return a666Token.balanceOf(address(this));
     }
 
-    function migrate(uint256 a651Amount, address recipient)
+    /// @notice Migrate two allocations from the caller or revert both.
+    function migratePair(uint256 firstAmount, address firstRecipient, uint256 secondAmount, address secondRecipient)
         external
-        nonReentrant
-        returns (uint256 a666Amount)
+        returns (uint256 firstOut, uint256 secondOut)
     {
+        firstOut = migrate(firstAmount, firstRecipient);
+        secondOut = migrate(secondAmount, secondRecipient);
+    }
+
+    function migrate(uint256 a651Amount, address recipient) public nonReentrant returns (uint256 a666Amount) {
         if (a651Amount == 0) revert ZeroValue("a651_amount");
         if (recipient == address(0)) revert ZeroAddress("recipient");
         a666Amount = quote(a651Amount);
