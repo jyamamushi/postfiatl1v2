@@ -6,6 +6,7 @@ import {IPFTLWithdrawalVerifier, IERC20BridgeToken, ERC20BridgeVault} from "../s
 interface BridgeVaultVm {
     function warp(uint256 timestamp) external;
     function prank(address sender) external;
+    function expectRevert(bytes calldata revertData) external;
 }
 
 contract ERC20BridgeVaultTest {
@@ -161,6 +162,32 @@ contract ERC20BridgeVaultTest {
         token.mint(address(vault), 1_000_000);
         vault.claimWithdrawal(pending_id);
         _assertEq(token.balanceOf(RECIPIENT), 1_000_000, "recipient paid after funding");
+    }
+
+    function testCombinedSettlementRetriesAfterFunding() public {
+        token.mint(address(vault), 499);
+        vm.warp(1_000);
+        bytes32 pending_id = _submitApproved(_packet(500, RECIPIENT, bytes32(uint256(0x113))), PFTL_WITHDRAWAL_HASH);
+        vm.warp(1_100);
+
+        vm.expectRevert(abi.encodeWithSelector(ERC20BridgeVault.InsufficientVaultLiquidity.selector, 500, 499));
+        vault.finalizeAndClaim(pending_id);
+        _assertEq(
+            uint256(vault.getWithdrawalStatus(pending_id)),
+            uint256(ERC20BridgeVault.WithdrawalStatus.Pending),
+            "finalization rolled back"
+        );
+        _assertEq(token.balanceOf(RECIPIENT), 0, "recipient unpaid");
+
+        token.mint(address(vault), 1);
+        vault.finalizeAndClaim(pending_id);
+        _assertEq(
+            uint256(vault.getWithdrawalStatus(pending_id)),
+            uint256(ERC20BridgeVault.WithdrawalStatus.Claimed),
+            "claimed on retry"
+        );
+        _assertEq(token.balanceOf(RECIPIENT), 500, "recipient paid");
+        _assertEq(token.balanceOf(address(vault)), 0, "vault empty");
     }
 
     function testAcceptedWithdrawalCanBeClaimedAfterExecutionWindow() public {

@@ -366,7 +366,14 @@ contract ERC20BridgeVault {
         emit WithdrawalChallenged(pending_id, fault, msg.sender);
     }
 
-    function finalizeWithdrawal(bytes32 pending_id) external {
+    function finalizeAndClaim(bytes32 pending_id) external {
+        finalizeWithdrawal(pending_id);
+        if (withdrawals[pending_id].status == WithdrawalStatus.Accepted) {
+            claimWithdrawal(pending_id);
+        }
+    }
+
+    function finalizeWithdrawal(bytes32 pending_id) public {
         PendingWithdrawal storage record = withdrawals[pending_id];
         if (record.status == WithdrawalStatus.None) {
             revert UnknownWithdrawal(pending_id);
@@ -389,7 +396,7 @@ contract ERC20BridgeVault {
         emit WithdrawalAccepted(pending_id, keccak256(record.packet.withdrawal_id));
     }
 
-    function claimWithdrawal(bytes32 pending_id) external nonReentrant {
+    function claimWithdrawal(bytes32 pending_id) public nonReentrant {
         PendingWithdrawal storage record = withdrawals[pending_id];
         if (record.status == WithdrawalStatus.None) {
             revert UnknownWithdrawal(pending_id);
