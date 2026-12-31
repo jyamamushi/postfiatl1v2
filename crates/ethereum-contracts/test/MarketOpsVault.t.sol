@@ -70,6 +70,28 @@ contract MarketOpsVaultTest {
         vault.setVenue(VENUE_ID, address(venue));
     }
 
+    function testMoveReserve() public {
+        bytes32 src = VENUE_ID;
+        bytes32 dst = bytes32(uint256(22));
+        _fund(90);
+        _rejectMove(dst, 1, abi.encodeWithSelector(MarketOpsVault.VenueNotConfigured.selector, dst));
+        vault.setVenue(dst, address(new MockVenue(asset)));
+        bytes memory invalid = abi.encodeWithSelector(MarketOpsVault.InvalidAmount.selector);
+        _rejectMove(dst, 0, invalid);
+        _rejectMove(src, 1, invalid);
+        _rejectMove(dst, 91, abi.encodeWithSelector(MarketOpsVault.VenueReserveInsufficient.selector, src, 91, 90));
+        assert(vault.venue_reserve_balance(src) == 90 && vault.venue_reserve_balance(dst) == 0);
+
+        vault.moveReserve(src, dst, 35);
+        assert(vault.venue_reserve_balance(src) == 55 && vault.venue_reserve_balance(dst) == 35);
+        assert(reserve_token.balanceOf(address(vault)) == 90);
+    }
+
+    function _rejectMove(bytes32 dst, uint256 amount, bytes memory expected) private {
+        (bool ok, bytes memory err) = address(vault).call(abi.encodeCall(vault.moveReserve, (VENUE_ID, dst, amount)));
+        assert(!ok && keccak256(err) == keccak256(expected));
+    }
+
     function testVaultBuysBelowPriceLimit() public {
         venue.setPriceUsdE8(470_000_000);
         (MarketOpsEnvelope memory envelope, bytes32 pending_id) = _acceptedEnvelope(1, 100_000e8, 600);

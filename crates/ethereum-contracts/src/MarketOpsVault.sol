@@ -62,6 +62,7 @@ contract MarketOpsVault {
     event BridgeAdapterSet(address indexed adapter);
     event VenueConfigured(bytes32 indexed venue_id, address indexed venue);
     event VenueReserveFunded(bytes32 indexed venue_id, address indexed funder, uint256 amount);
+    event ReserveMoved(bytes32 indexed src, bytes32 indexed dst, uint256 amount);
     event BuyExecuted(
         bytes32 indexed pending_id,
         bytes32 indexed asset_id,
@@ -184,6 +185,17 @@ contract MarketOpsVault {
         _safeTransferFrom(reserve_token, msg.sender, address(this), amount);
         venue_reserve_balance[venue_id] += amount;
         emit VenueReserveFunded(venue_id, msg.sender, amount);
+    }
+
+    function moveReserve(bytes32 src, bytes32 dst, uint256 amount) external onlyOwner {
+        if (amount == 0 || src == dst) revert InvalidAmount();
+        if (venue_by_id[dst] == address(0)) revert VenueNotConfigured(dst);
+        uint256 available = venue_reserve_balance[src];
+        if (amount > available) revert VenueReserveInsufficient(src, amount, available);
+
+        venue_reserve_balance[src] = available - amount;
+        venue_reserve_balance[dst] += amount;
+        emit ReserveMoved(src, dst, amount);
     }
 
     function executeBuy(
