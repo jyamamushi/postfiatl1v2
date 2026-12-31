@@ -5,6 +5,7 @@ import {NAVGuardHook} from "../src/NAVGuardHook.sol";
 
 interface HookVm {
     function warp(uint256 timestamp) external;
+    function expectRevert(bytes calldata revert_data) external;
 }
 
 contract NAVGuardHookTest {
@@ -25,6 +26,21 @@ contract NAVGuardHookTest {
         hook.registerPool(POOL_ID, POOL_CONFIG_HASH);
         vm.warp(1_000);
         hook.updatePFTLState(POOL_ID, PFTL_STATE_HASH);
+    }
+
+    function testRegisterPoolWithStateRollsBackAndAllowsRetry() public {
+        bytes32 pool_id = bytes32(uint256(0xdef));
+        vm.expectRevert(abi.encodeWithSelector(NAVGuardHook.ZeroField.selector, bytes32("pftl_state_hash")));
+        hook.registerPoolWithState(pool_id, POOL_CONFIG_HASH, bytes32(0));
+        _assertTrue(!hook.poolState(pool_id).registered, "registration rolled back");
+
+        vm.warp(2_000);
+        hook.registerPoolWithState(pool_id, POOL_CONFIG_HASH, PFTL_STATE_HASH);
+        NAVGuardHook.PoolState memory state = hook.poolState(pool_id);
+        _assertTrue(state.registered, "registered");
+        _assertEqBytes32(state.pool_config_hash, POOL_CONFIG_HASH, "pool config");
+        _assertEqBytes32(state.pftl_state_hash, PFTL_STATE_HASH, "pftl state");
+        _assertEqUint(state.pftl_state_updated_at, block.timestamp, "state timestamp");
     }
 
     function testSwapProducesObservation() public {
