@@ -50,6 +50,7 @@ contract PFTLBridgeAdapter {
     error PolicyNotAccepted();
     error StaleEpoch(bytes32 asset_id, uint64 epoch, uint64 latest_epoch);
     error DuplicateEnvelope(bytes32 pending_id);
+    error EmptyEnvelopeBatch();
     error UnknownEnvelope(bytes32 pending_id);
     error InvalidEnvelopeStatus(bytes32 pending_id, EnvelopeStatus status);
     error ChallengeDelayOpen(uint64 now_timestamp, uint64 finalizable_at);
@@ -251,7 +252,16 @@ contract PFTLBridgeAdapter {
         emit EnvelopeChallenged(pending_id, fault, msg.sender);
     }
 
-    function finalizeEnvelope(bytes32 pending_id) external {
+    function finalizeEnvelopes(bytes32[] calldata ids) external {
+        if (ids.length == 0) {
+            revert EmptyEnvelopeBatch();
+        }
+        for (uint256 i = 0; i < ids.length; ++i) {
+            finalizeEnvelope(ids[i]);
+        }
+    }
+
+    function finalizeEnvelope(bytes32 pending_id) public {
         PendingEnvelope storage record = envelopes[pending_id];
         if (record.status == EnvelopeStatus.None) {
             revert UnknownEnvelope(pending_id);
