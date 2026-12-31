@@ -241,6 +241,28 @@ contract PFTLUniswapPrimaryMarketV2Test {
         require(controller.outstandingMintedAtoms() == 249_900e6, "return burn blocked");
     }
 
+    function testPausedMintPacketCanBeConsumedOnceAfterUnpause() public {
+        PFTLUniswapPrimaryMarketV2.MintPacket memory packet = _packet(bytes32(uint256(34)));
+        bytes32 digest = controller.packetDigest(packet);
+        verifier.setAccepted(digest, true);
+
+        controller.setMintPaused(true);
+        vm.expectRevert(PFTLUniswapPrimaryMarketV2.MintingPaused.selector);
+        controller.consumeMintOnly(packet);
+        require(!controller.consumedPacket(digest), "consumed while paused");
+        require(controller.outstandingMintedAtoms() == 0, "outstanding while paused");
+        require(token.balanceOf(packet.ethereumRecipient) == 0, "minted while paused");
+
+        controller.setMintPaused(false);
+        controller.consumeMintOnly(packet);
+        require(controller.consumedPacket(digest), "digest not consumed");
+        require(controller.outstandingMintedAtoms() == 250_000e6, "outstanding after unpause");
+
+        vm.expectRevert(abi.encodeWithSelector(PFTLUniswapPrimaryMarketV2.PacketReplay.selector, digest));
+        controller.consumeMintOnly(packet);
+        require(token.balanceOf(packet.ethereumRecipient) == 250_000e6, "recipient balance after replay");
+    }
+
     function testExpiredPacketCancellationSharesTheMintReplayFence() public {
         PFTLUniswapPrimaryMarketV2.MintPacket memory packet = _packet(bytes32(uint256(34)));
         packet.deadline = 500;
