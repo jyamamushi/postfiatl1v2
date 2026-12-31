@@ -61,6 +61,30 @@ contract PolicyRegistryTest {
         _expectRevertDeactivate(policy_id, 40);
     }
 
+    function testDeactivatePoliciesRollsBackDuplicateAndRetries() public {
+        bytes32[] memory ids = new bytes32[](2);
+        ids[0] = _registerPolicy(10, 0);
+        ids[1] = ids[0];
+
+        try registry.deactivatePolicies(ids, 12) {
+            revert("expected duplicate to revert");
+        } catch (bytes memory reason) {
+            bytes memory expected =
+                abi.encodeWithSelector(PolicyRegistry.PolicyAlreadyDeactivated.selector, ids[0], uint64(12));
+            _assertEq(keccak256(reason), keccak256(expected), "duplicate error");
+        }
+        _assertEq64(registry.getPolicy(ids[0]).deactivation_epoch, 0, "first retirement rolled back");
+
+        ids[1] = registry.registerPolicy(
+            PROGRAM_ID, keccak256("second policy"), PARAMETER_HASH, VENUE_ID, POOL_CONFIG_HASH, HOOK_CODE_HASH, 10, 0
+        );
+        registry.deactivatePolicies(ids, 12);
+        for (uint256 i; i < ids.length; ++i) {
+            _assertTrue(registry.isPolicyActive(ids[i], 11), "active before retirement");
+            _assertTrue(!registry.isPolicyActive(ids[i], 12), "inactive at retirement");
+        }
+    }
+
     function testRegisterPolicyWithInitialDeactivation() public {
         bytes32 policy_id = _registerPolicy(10, 20);
         _assertTrue(registry.isPolicyActive(policy_id, 19), "active before initial deactivation");
